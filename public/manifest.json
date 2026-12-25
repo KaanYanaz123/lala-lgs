@@ -1,0 +1,20 @@
+{
+  "name": "LALA — LGS Çalışma Arkadaşı",
+  "short_name": "LALA",
+  "description": "8. sınıf LGS'ye özel, sınırsız yapay zeka çalışma arkadaşı.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FAFBF8",
+  "theme_color": "#E2FA96",
+  "lang": "tr",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
