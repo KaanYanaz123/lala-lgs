@@ -145,7 +145,7 @@ export function PlanView({ onNavigate, onStartFocus }: PlanViewProps) {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#FAFBF8] text-[#1A1C19] pb-24">
+    <div className="flex min-h-screen flex-col bg-[#FAFBF8] text-[#1A1C19] pb-32">
       {/* Üst bar */}
       <header className="sticky top-0 z-20 flex items-center justify-between border-b-2 border-[#1A1C19] bg-[#FAFBF8] px-3 py-3">
         <button

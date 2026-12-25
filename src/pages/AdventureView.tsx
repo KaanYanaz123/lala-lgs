@@ -413,8 +413,10 @@ export function AdventureView({ onNavigate }: AdventureViewProps) {
                     <PixelArtCanvas grid={art.grid} size={140} className="mx-auto w-full h-auto" />
                   </div>
                   <p className="mt-1.5 truncate text-[11px] font-bold uppercase">{art.title}</p>
-                  <p className="text-[9px] text-[#8A8F86]">
-                    {art.subject} · {art.durationMin} dk · {art.date}
+                  <p className="text-[9px] text-[#8A8F86] flex flex-wrap items-center gap-x-1">
+                    <span>{art.subject}</span>
+                    <span>· {art.durationMin} dk</span>
+                    <span className="whitespace-nowrap">· {art.date}</span>
                   </p>
                 </button>
               ))}

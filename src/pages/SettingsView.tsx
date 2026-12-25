@@ -336,7 +336,7 @@ export function SettingsView({ onNavigate }: SettingsViewProps) {
           </h2>
 
           {/* Sekmeler */}
-          <div className="flex gap-1 overflow-x-auto no-scrollbar pb-1">
+          <div className="flex flex-wrap gap-1 pb-1">
             {[...LGS_SUBJECTS, 'Genel' as const].map((sub) => (
               <button
                 key={sub}

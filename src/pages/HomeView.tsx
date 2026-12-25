@@ -166,7 +166,7 @@ export function HomeView({ onNavigate, onOpenVoice }: HomeViewProps) {
       </div>
 
       {/* Alt yarım — 3D Perspektif Izgara Sahnesi */}
-      <div className="relative mt-4 flex-1 min-h-[320px] flex flex-col justify-end overflow-hidden border-t-2 border-[#1A1C19] bg-white">
+      <div className="relative mt-2 flex-1 min-h-[300px] flex flex-col justify-end overflow-hidden bg-white">
         {/* Ufuk çizgisi & 3D perspektif zemin ızgarası */}
         <svg
           className="pointer-events-none absolute inset-0 h-full w-full"

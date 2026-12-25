@@ -196,7 +196,7 @@ export function FocusModal({ open, initialTask, onClose, onNeedApiKey }: FocusMo
       </div>
 
       {/* Ana içerik */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 flex flex-col items-center gap-4">
+      <div className="flex-1 overflow-y-auto px-3.5 py-2.5 flex flex-col items-center gap-2.5">
         {/* Mod seçici */}
         <div className="grid w-full grid-cols-3 border-2 border-[#1A1C19] bg-white">
           {(
@@ -214,7 +214,7 @@ export function FocusModal({ open, initialTask, onClose, onNeedApiKey }: FocusMo
                 setRunning(false);
                 setElapsedSec(0);
               }}
-              className={`py-2 text-[11px] font-bold border-r-2 last:border-r-0 border-[#1A1C19] ${
+              className={`py-1.5 text-[11px] font-bold border-r-2 last:border-r-0 border-[#1A1C19] ${
                 mode === m.id ? 'bg-[#1A1C19] text-[#E2FA96]' : 'bg-white text-[#1A1C19]'
               }`}
             >
@@ -235,7 +235,7 @@ export function FocusModal({ open, initialTask, onClose, onNeedApiKey }: FocusMo
               setSubject(e.target.value as LgsSubject);
               setSeed(`focus-${e.target.value}-${Date.now()}`);
             }}
-            className="flex-1 border-2 border-[#1A1C19] bg-white px-2 py-1.5 text-xs font-bold"
+            className="flex-1 border-2 border-[#1A1C19] bg-white px-2 py-1 text-xs font-bold"
           >
             {LGS_SUBJECTS.map((s) => (
               <option key={s} value={s}>
@@ -246,17 +246,17 @@ export function FocusModal({ open, initialTask, onClose, onNeedApiKey }: FocusMo
         </div>
 
         {/* Sayaç */}
-        <div className="w-full border-2 border-[#1A1C19] bg-white px-4 py-4 text-center shadow-[4px_4px_0px_#1A1C19]">
-          <p className="font-pixel text-6xl font-bold tracking-wider tabular-nums leading-none">
+        <div className="w-full border-2 border-[#1A1C19] bg-white px-3 py-2.5 text-center shadow-[3px_3px_0px_#1A1C19]">
+          <p className="font-pixel text-5xl font-bold tracking-wider tabular-nums leading-none">
             {mm}:{ss}
           </p>
-          <div className="mt-3 h-3 w-full border-2 border-[#1A1C19] bg-[#F0F0EC]">
+          <div className="mt-2 h-2.5 w-full border-2 border-[#1A1C19] bg-[#F0F0EC]">
             <div
               className="h-full bg-[#E2FA96] transition-all duration-300"
               style={{ width: `${Math.round(progress * 100)}%` }}
             />
           </div>
-          <p className="mt-1.5 text-[10px] text-[#8A8F86]">
+          <p className="mt-1 text-[10px] text-[#8A8F86]">
             {savedReward
               ? 'çizim galeriye eklendi!'
               : `piksel ödül: %${Math.round((revealCount / 256) * 100)} çizildi`}
@@ -264,19 +264,19 @@ export function FocusModal({ open, initialTask, onClose, onNeedApiKey }: FocusMo
         </div>
 
         {/* Oluşan piksel sanat tuvali */}
-        <div className="brutal-card bg-white p-2.5 flex flex-col items-center gap-1.5">
-          <PixelArtCanvas grid={artGrid} revealCount={revealCount} size={148} />
-          <span className="text-[10px] font-bold uppercase text-[#8A8F86]">
+        <div className="brutal-card bg-white p-2 flex flex-col items-center gap-1">
+          <PixelArtCanvas grid={artGrid} revealCount={revealCount} size={116} />
+          <span className="text-[9px] font-bold uppercase text-[#8A8F86]">
             {subject} • PİKSEL ÖDÜL
           </span>
         </div>
 
         {/* Kontrol butonları */}
-        <div className="flex w-full items-center gap-2.5">
+        <div className="flex w-full items-center gap-2">
           <button
             type="button"
             onClick={() => setRunning((r) => !r)}
-            className={`brutal-btn flex-1 flex items-center justify-center gap-2 py-3 text-xs font-bold ${
+            className={`brutal-btn flex-1 flex items-center justify-center gap-2 py-2 text-xs font-bold ${
               running ? 'bg-white text-[#1A1C19]' : 'bg-[#E2FA96] text-[#1A1C19]'
             }`}
           >
@@ -290,7 +290,7 @@ export function FocusModal({ open, initialTask, onClose, onNeedApiKey }: FocusMo
               setElapsedSec(0);
               setSavedReward(false);
             }}
-            className="brutal-btn flex h-11 w-11 items-center justify-center bg-white"
+            className="brutal-btn flex h-9 w-9 items-center justify-center bg-white"
             aria-label="Sıfırla"
           >
             <RotateCcw className="h-4 w-4" />
@@ -301,7 +301,7 @@ export function FocusModal({ open, initialTask, onClose, onNeedApiKey }: FocusMo
           type="button"
           onClick={handleSaveAndFinish}
           disabled={savedReward}
-          className="brutal-btn w-full flex items-center justify-center gap-2 bg-[#1A1C19] py-2.5 text-xs font-bold text-[#E2FA96] disabled:opacity-60"
+          className="brutal-btn w-full flex items-center justify-center gap-2 bg-[#1A1C19] py-2 text-xs font-bold text-[#E2FA96] disabled:opacity-60"
         >
           {savedReward ? (
             <>
