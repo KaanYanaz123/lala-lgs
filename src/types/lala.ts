@@ -34,14 +34,24 @@ export interface StudyResource {
   progressPct?: number; // 0..100
 }
 
+export type RoutineType = 'okul' | 'dershane' | 'ozel_ders' | 'deneme';
+
+export interface DayTimeSlot {
+  startTime: string; // HH:MM
+  endTime: string; // HH:MM
+}
+
 export interface RoutineBlock {
   id: string;
   title: string;
-  type: 'okul' | 'dershane' | 'ozel_ders';
+  type: RoutineType;
   /** 1 = Pazartesi ... 7 = Pazar */
   days: number[];
+  /** Varsayılan saat (güne özel saat girilmemişse kullanılır) */
   startTime: string; // HH:MM
   endTime: string; // HH:MM
+  /** Her gün için ayrı başlangıç/bitiş saati (1=Pzt..7=Paz) */
+  dayTimes?: Partial<Record<number, DayTimeSlot>>;
 }
 
 export interface StudentProfile {

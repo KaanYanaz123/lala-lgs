@@ -17,10 +17,12 @@ import {
   formatDateTR,
   formatTimeDot,
   getDayOfWeekMon1,
+  getRoutineTimeForDay,
   LGS_CURRICULUM,
   LGS_SUBJECT_SHORT,
   LGS_SUBJECTS,
   parseISODateLocal,
+  ROUTINE_TYPE_LABELS,
   toLocalISODate,
   toMinutesHHMM,
   TR_DAYS_SHORT,
@@ -374,7 +376,7 @@ export function PlanView({ onNavigate, onStartFocus }: PlanViewProps) {
       {/* İçerik */}
       <main className="flex-1 px-3 py-3 space-y-3">
         {banner && (
-          <div className="brutal-card bg-[#1A1C19] px-3 py-2 text-xs font-bold text-[#E2FA96]">
+          <div className="brutal-card animate-toast-in bg-[#1A1C19] px-3 py-2 text-xs font-bold text-[#E2FA96]">
             {banner}
           </div>
         )}
@@ -396,30 +398,33 @@ export function PlanView({ onNavigate, onStartFocus }: PlanViewProps) {
 
         {viewMode === 'list' ? (
           dayTasks.length === 0 ? (
-            <div className="brutal-card bg-white p-6 text-center space-y-2">
+            <div className="brutal-card animate-panel-in bg-white p-6 text-center space-y-2">
               <p className="font-pixel text-lg font-bold">BU GÜN BOŞ GÖRÜNÜYOR</p>
               <p className="text-xs text-[#8A8F86]">
                 Yukarıdan tek tıkla Lala&apos;ya program oluşturt ya da aşağıdan manuel görev ekle.
               </p>
             </div>
           ) : (
-            <div className="space-y-2.5">
-              {dayTasks.map((task) => (
+            <div key={`list-${selectedDate}`} className="space-y-2.5">
+              {dayTasks.map((task, idx) => (
                 <div
                   key={task.id}
-                  className={`brutal-card p-3 flex items-start gap-2.5 transition-colors ${
+                  style={{ animationDelay: `${Math.min(idx * 35, 220)}ms` }}
+                  className={`brutal-card brutal-card-hover animate-card-in p-3 flex items-start gap-2.5 ${
                     task.completed ? 'bg-[#F0F0EC] text-[#8A8F86]' : 'bg-white text-[#1A1C19]'
                   }`}
                 >
                   <button
                     type="button"
                     onClick={() => app.toggleTaskCompleted(task.id)}
-                    className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center border-2 border-[#1A1C19] ${
-                      task.completed ? 'bg-[#E2FA96]' : 'bg-white'
+                    className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center border-2 border-[#1A1C19] transition-colors ${
+                      task.completed ? 'bg-[#E2FA96]' : 'bg-white hover:bg-[#FAFBF8]'
                     }`}
                     aria-label={task.completed ? 'Tamamlanmadı yap' : 'Tamamlandı işaretle'}
                   >
-                    {task.completed && <Check className="h-4 w-4 stroke-[3] text-[#1A1C19]" />}
+                    {task.completed && (
+                      <Check className="h-4 w-4 stroke-[3] text-[#1A1C19] animate-check-pop" />
+                    )}
                   </button>
 
                   <button
@@ -468,7 +473,7 @@ export function PlanView({ onNavigate, onStartFocus }: PlanViewProps) {
                     <button
                       type="button"
                       onClick={() => onStartFocus(task)}
-                      className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center border-2 border-[#1A1C19] bg-[#FAFBF8] hover:bg-[#E2FA96]"
+                      className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center border-2 border-[#1A1C19] bg-[#FAFBF8] transition-colors hover:bg-[#E2FA96]"
                       title="Bu görevle Odak Modunu başlat"
                       aria-label={`${task.title} odak modu`}
                     >
@@ -481,19 +486,20 @@ export function PlanView({ onNavigate, onStartFocus }: PlanViewProps) {
           )
         ) : (
           /* SAAT Görünümü (06:00 - 23:30; görev tamamlama dahil, rutin etiketi yalnızca başlangıç saatinde) */
-          <div className="brutal-card bg-white overflow-hidden">
+          <div key={`time-${selectedDate}`} className="brutal-card animate-panel-in bg-white overflow-hidden">
             {HOURS.map((hour) => {
               const hLabel = `${String(hour).padStart(2, '0')}:00`;
               const slotStart = hour * 60;
               const slotEnd = (hour + 1) * 60;
-              const routineHere = dayRoutine.filter(
-                (r) => toMinutesHHMM(r.startTime) < slotEnd && toMinutesHHMM(r.endTime) > slotStart,
-              );
-              const routineStartingHere = routineHere.filter(
-                (r) =>
-                  toMinutesHHMM(r.startTime) >= slotStart ||
-                  (hour === HOURS[0] && toMinutesHHMM(r.startTime) < slotStart),
-              );
+              const routineHere = dayRoutine.filter((r) => {
+                const slot = getRoutineTimeForDay(r, dayDow);
+                return toMinutesHHMM(slot.startTime) < slotEnd && toMinutesHHMM(slot.endTime) > slotStart;
+              });
+              const routineStartingHere = routineHere.filter((r) => {
+                const slot = getRoutineTimeForDay(r, dayDow);
+                const s = toMinutesHHMM(slot.startTime);
+                return s >= slotStart || (hour === HOURS[0] && s < slotStart);
+              });
               const tasksHere = dayTasks.filter((t) => {
                 const tm = toMinutesHHMM(t.time);
                 if (hour === HOURS[0] && tm < slotStart) return true;
@@ -511,14 +517,26 @@ export function PlanView({ onNavigate, onStartFocus }: PlanViewProps) {
                     {formatTimeDot(hLabel)}
                   </div>
                   <div className="min-w-0 flex-1 px-2 py-1.5 space-y-1">
-                    {routineStartingHere.map((r) => (
-                      <div
-                        key={r.id}
-                        className="inline-block border border-[#1A1C19]/50 bg-[#F0F0EC]/95 px-1.5 py-0.5 text-[10px] font-bold text-[#1A1C19]/80 mr-1"
-                      >
-                        {r.title} ({formatTimeDot(r.startTime)}–{formatTimeDot(r.endTime)})
-                      </div>
-                    ))}
+                    {routineStartingHere.map((r) => {
+                      const slot = getRoutineTimeForDay(r, dayDow);
+                      const isExam = r.type === 'deneme';
+                      const isPrivate = r.type === 'ozel_ders';
+                      return (
+                        <div
+                          key={r.id}
+                          className={`inline-block border px-1.5 py-0.5 text-[10px] font-bold mr-1 ${
+                            isExam
+                              ? 'border-[#1A1C19] bg-[#1A1C19] text-[#E2FA96]'
+                              : isPrivate
+                                ? 'border-[#1A1C19] bg-[#E2FA96]/70 text-[#1A1C19]'
+                                : 'border-[#1A1C19]/50 bg-[#F0F0EC]/95 text-[#1A1C19]/80'
+                          }`}
+                        >
+                          [{ROUTINE_TYPE_LABELS[r.type].toLocaleUpperCase('tr-TR')}] {r.title} (
+                          {formatTimeDot(slot.startTime)}–{formatTimeDot(slot.endTime)})
+                        </div>
+                      );
+                    })}
                     {tasksHere.map((t) => (
                       <div
                         key={t.id}

@@ -36,14 +36,16 @@ function LalaShell() {
     <div className="desktop-dots min-h-dvh w-full flex justify-center">
       <div className="w-full max-w-[430px] min-h-dvh bg-[#FAFBF8] sm:border-x-2 sm:border-[#1A1C19] flex flex-col">
         {showWizard ? (
-          <OnboardingWizard
-            onDone={() => {
-              setWizardForced(false);
-              setRoute('home');
-            }}
-          />
+          <div key="wizard" className="animate-view-enter flex-1 flex flex-col">
+            <OnboardingWizard
+              onDone={() => {
+                setWizardForced(false);
+                setRoute('home');
+              }}
+            />
+          </div>
         ) : (
-          <>
+          <div key={route} className="animate-view-enter flex-1 flex flex-col">
             {route === 'home' && (
               <HomeView
                 onNavigate={setRoute}
@@ -67,7 +69,7 @@ function LalaShell() {
                 onOpenWizard={() => setWizardForced(true)}
               />
             )}
-          </>
+          </div>
         )}
       </div>
 

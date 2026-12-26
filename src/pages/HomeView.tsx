@@ -52,7 +52,9 @@ export function HomeView({ onNavigate, onOpenVoice, onOpenWizard }: HomeViewProp
     <div className="flex min-h-dvh flex-col justify-between bg-[#FAFBF8] text-[#1A1C19] overflow-x-hidden">
       {/* Üst bölüm */}
       <div className="px-4 pb-2">
-        <PixelHalfSun />
+        <div className="animate-sun-pulse">
+          <PixelHalfSun />
+        </div>
 
         <div className="mt-1 flex items-start justify-between gap-2">
           <h1 className="font-pixel text-[34px] font-bold leading-[1.05] tracking-tight">
@@ -67,7 +69,7 @@ export function HomeView({ onNavigate, onOpenVoice, onOpenWizard }: HomeViewProp
               setDateInput(state.profile.examDate);
               setProfileOpen(true);
             }}
-            className="mt-1 shrink-0 border-2 border-[#1A1C19] bg-white px-2 py-1 text-[10px] font-bold hover:bg-[#E2FA96]"
+            className="mt-1 shrink-0 border-2 border-[#1A1C19] bg-white px-2 py-1 text-[10px] font-bold transition-colors hover:bg-[#E2FA96]"
             title="Profilini düzenle"
           >
             PROFİL
@@ -82,7 +84,7 @@ export function HomeView({ onNavigate, onOpenVoice, onOpenWizard }: HomeViewProp
           <button
             type="button"
             onClick={() => setStepsExpanded((v) => !v)}
-            className="underline decoration-2 underline-offset-2 hover:bg-[#E2FA96] px-1"
+            className="underline decoration-2 underline-offset-2 transition-colors hover:bg-[#E2FA96] px-1"
           >
             {stepsExpanded
               ? 'LİSTEYİ GİZLE'
@@ -93,7 +95,7 @@ export function HomeView({ onNavigate, onOpenVoice, onOpenWizard }: HomeViewProp
         </div>
 
         {stepsExpanded && (
-          <div className="mt-2 brutal-card bg-white p-2.5 space-y-2">
+          <div className="mt-2 brutal-card animate-panel-in bg-white p-2.5 space-y-2">
             {state.firstSteps.map((step) => (
               <div
                 key={step.id}
@@ -106,7 +108,7 @@ export function HomeView({ onNavigate, onOpenVoice, onOpenWizard }: HomeViewProp
                   aria-label={`${step.title} işaretle`}
                 >
                   {step.completed ? (
-                    <CheckSquare className="h-4 w-4 text-[#1A1C19]" />
+                    <CheckSquare className="h-4 w-4 text-[#1A1C19] animate-check-pop" />
                   ) : (
                     <Square className="h-4 w-4 text-[#1A1C19]" />
                   )}
@@ -132,7 +134,10 @@ export function HomeView({ onNavigate, onOpenVoice, onOpenWizard }: HomeViewProp
 
         {/* Lime Yeşil Kart — firstSteps ile dinamik senkron */}
         {!stepsExpanded && activeFirstStep && (
-          <div className="mt-2.5 brutal-card-lg bg-[#E2FA96] p-3.5 flex items-center gap-3">
+          <div
+            className="mt-2.5 brutal-card-lg brutal-card-hover animate-card-in bg-[#E2FA96] p-3.5 flex items-center gap-3"
+            style={{ animationDelay: '30ms' }}
+          >
             <div className="flex h-10 w-10 shrink-0 items-center justify-center border-2 border-[#1A1C19] bg-white">
               <FileBarChart2 className="h-5 w-5" />
             </div>
@@ -160,7 +165,10 @@ export function HomeView({ onNavigate, onOpenVoice, onOpenWizard }: HomeViewProp
         )}
 
         {/* Beyaz Kart — Sıradaki Gündemin */}
-        <div className="mt-3 brutal-card bg-white p-3.5 flex items-center gap-3">
+        <div
+          className="mt-3 brutal-card brutal-card-hover animate-card-in bg-white p-3.5 flex items-center gap-3"
+          style={{ animationDelay: '90ms' }}
+        >
           <div className="flex h-10 w-10 shrink-0 items-center justify-center border-2 border-[#1A1C19] bg-[#F0F0EC]">
             <CalendarDays className="h-5 w-5" />
           </div>
@@ -210,7 +218,7 @@ export function HomeView({ onNavigate, onOpenVoice, onOpenWizard }: HomeViewProp
             <PixelLala mood={lalaMood} size={96} />
           </div>
 
-          <div className="relative mt-2 w-full max-w-[330px]">
+          <div className="relative mt-2 w-full max-w-[330px] transition-transform duration-150 hover:-translate-y-0.5">
             <div
               className="absolute inset-x-0 -bottom-2 h-full border-2 border-[#1A1C19] bg-[#D6DEC8]"
               style={{ transform: 'translate(4px, 0px)' }}
@@ -220,14 +228,14 @@ export function HomeView({ onNavigate, onOpenVoice, onOpenWizard }: HomeViewProp
               <button
                 type="button"
                 onClick={() => onNavigate('chat')}
-                className="flex-1 text-left text-sm font-medium text-[#8A8F86] hover:text-[#1A1C19]"
+                className="flex-1 text-left text-sm font-medium text-[#8A8F86] transition-colors hover:text-[#1A1C19]"
               >
                 Lala&apos;ya yaz...
               </button>
               <button
                 type="button"
                 onClick={onOpenVoice}
-                className="ml-2 flex h-9 w-9 shrink-0 items-center justify-center border-2 border-[#1A1C19] bg-[#E2FA96] active:translate-y-[1px]"
+                className="ml-2 flex h-9 w-9 shrink-0 items-center justify-center border-2 border-[#1A1C19] bg-[#E2FA96] transition-transform hover:-translate-y-[1px] active:translate-y-[1px]"
                 aria-label="Sesli koç görüşmesi başlat"
               >
                 <Phone className="h-4 w-4" />
@@ -240,7 +248,7 @@ export function HomeView({ onNavigate, onOpenVoice, onOpenWizard }: HomeViewProp
           <button
             type="button"
             onClick={() => onNavigate('plan')}
-            className="group relative h-16 transition-transform active:translate-y-[2px]"
+            className="trapezoid-btn group relative h-16"
             style={{
               clipPath: 'polygon(14% 0%, 100% 0%, 88% 100%, 0% 100%)',
               background: '#1A1C19',
@@ -248,7 +256,7 @@ export function HomeView({ onNavigate, onOpenVoice, onOpenWizard }: HomeViewProp
             }}
           >
             <span
-              className="flex h-full w-full items-center justify-center bg-white font-pixel text-lg font-bold tracking-wider group-hover:bg-[#F0F0EC]"
+              className="flex h-full w-full items-center justify-center bg-white font-pixel text-lg font-bold tracking-wider transition-colors group-hover:bg-[#F0F0EC]"
               style={{ clipPath: 'polygon(14% 0%, 100% 0%, 88% 100%, 0% 100%)' }}
             >
               PLAN
@@ -258,7 +266,7 @@ export function HomeView({ onNavigate, onOpenVoice, onOpenWizard }: HomeViewProp
           <button
             type="button"
             onClick={() => onNavigate('adventure')}
-            className="group relative h-16 transition-transform active:translate-y-[2px]"
+            className="trapezoid-btn group relative h-16"
             style={{
               clipPath: 'polygon(8% 0%, 92% 0%, 100% 100%, 0% 100%)',
               background: '#1A1C19',
@@ -266,7 +274,7 @@ export function HomeView({ onNavigate, onOpenVoice, onOpenWizard }: HomeViewProp
             }}
           >
             <span
-              className="flex h-full w-full items-center justify-center bg-[#E2FA96] font-pixel text-lg font-bold tracking-wider group-hover:bg-[#d4f574]"
+              className="flex h-full w-full items-center justify-center bg-[#E2FA96] font-pixel text-lg font-bold tracking-wider transition-colors group-hover:bg-[#d4f574]"
               style={{ clipPath: 'polygon(8% 0%, 92% 0%, 100% 100%, 0% 100%)' }}
             >
               SERÜVEN
@@ -276,7 +284,7 @@ export function HomeView({ onNavigate, onOpenVoice, onOpenWizard }: HomeViewProp
           <button
             type="button"
             onClick={() => onNavigate('settings')}
-            className="group relative h-16 transition-transform active:translate-y-[2px]"
+            className="trapezoid-btn group relative h-16"
             style={{
               clipPath: 'polygon(0% 0%, 86% 0%, 100% 100%, 12% 100%)',
               background: '#1A1C19',
@@ -284,7 +292,7 @@ export function HomeView({ onNavigate, onOpenVoice, onOpenWizard }: HomeViewProp
             }}
           >
             <span
-              className="flex h-full w-full items-center justify-center bg-white font-pixel text-lg font-bold tracking-wider group-hover:bg-[#F0F0EC]"
+              className="flex h-full w-full items-center justify-center bg-white font-pixel text-lg font-bold tracking-wider transition-colors group-hover:bg-[#F0F0EC]"
               style={{ clipPath: 'polygon(0% 0%, 86% 0%, 100% 100%, 12% 100%)' }}
             >
               AYARLAR

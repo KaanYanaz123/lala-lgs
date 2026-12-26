@@ -1,9 +1,11 @@
 import type {
   AppState,
+  DayTimeSlot,
   LgsSubject,
   PlanTask,
   ResourceCategory,
   RoutineBlock,
+  RoutineType,
   StudyResource,
   SubjectScore,
 } from '../types/lala';
@@ -294,7 +296,40 @@ export function suggestSourceNoteFromResources(
   return parts.join(' + ');
 }
 
-/** Verilen gün için okul/kurs ve mevcut görevlerle çakışmayan en uygun saati bulur */
+export const ROUTINE_TYPE_LABELS: Record<RoutineType, string> = {
+  okul: 'Okul',
+  dershane: 'Dershane / Kurs',
+  ozel_ders: 'Özel Ders',
+  deneme: 'Deneme Sınavı',
+};
+
+const TR_DOW_MON1 = ['', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
+
+/** Verilen haftanın günü (1=Pzt..7=Paz) için rutin bloğunun o güne özel saatini döndürür */
+export function getRoutineTimeForDay(block: RoutineBlock, dow: number): DayTimeSlot {
+  const override = block.dayTimes?.[dow];
+  if (override && override.startTime && override.endTime) {
+    return override;
+  }
+  return { startTime: block.startTime, endTime: block.endTime };
+}
+
+/** Rutin bloğunun gün bazlı saat özetini insan-okunur döndürür */
+export function formatRoutineScheduleSummary(block: RoutineBlock): string {
+  const sortedDays = [...block.days].sort((a, b) => a - b);
+  if (sortedDays.length === 0) return '';
+  const pairs = sortedDays.map((d) => {
+    const slot = getRoutineTimeForDay(block, d);
+    return { day: d, range: `${slot.startTime}–${slot.endTime}` };
+  });
+  const allSame = pairs.every((p) => p.range === pairs[0].range);
+  if (allSame) {
+    return `${sortedDays.map((d) => TR_DOW_MON1[d]).join(', ')} · ${pairs[0].range}`;
+  }
+  return pairs.map((p) => `${TR_DOW_MON1[p.day]} ${p.range}`).join(' · ');
+}
+
+/** Verilen gün için okul/kurs/özel ders/deneme ve mevcut görevlerle çakışmayan en uygun saati bulur */
 export function findNextFreeSlot(params: {
   date: string;
   routine: RoutineBlock[];
@@ -308,8 +343,9 @@ export function findNextFreeSlot(params: {
 
   for (const r of routine) {
     if (!r.days.includes(dow)) continue;
-    const s = toMinutesHHMM(r.startTime);
-    const e = toMinutesHHMM(r.endTime);
+    const slot = getRoutineTimeForDay(r, dow);
+    const s = toMinutesHHMM(slot.startTime);
+    const e = toMinutesHHMM(slot.endTime);
     if (e > s) busy.push({ start: s - 5, end: e + 10 }); // 10 dk geçiş payı
   }
   for (const t of existingTasks) {
@@ -654,14 +690,35 @@ export function createDemoState(
           days: [1, 3, 5, 6],
           startTime: '16:30',
           endTime: '19:15',
+          dayTimes: {
+            1: { startTime: '16:00', endTime: '19:00' },
+            3: { startTime: '16:30', endTime: '19:15' },
+            5: { startTime: '16:30', endTime: '19:15' },
+            6: { startTime: '13:00', endTime: '16:30' },
+          },
         },
         {
           id: 'rt-ozel',
           title: 'MATEMATİK ÖZEL DERS',
           type: 'ozel_ders',
-          days: [2],
+          days: [2, 4],
           startTime: '17:00',
           endTime: '18:30',
+          dayTimes: {
+            2: { startTime: '17:00', endTime: '18:30' },
+            4: { startTime: '18:00', endTime: '19:30' },
+          },
+        },
+        {
+          id: 'rt-deneme',
+          title: 'KURUMSAL LGS DENEME',
+          type: 'deneme',
+          days: [6],
+          startTime: '09:30',
+          endTime: '12:15',
+          dayTimes: {
+            6: { startTime: '09:30', endTime: '12:15' },
+          },
         },
       ],
     },

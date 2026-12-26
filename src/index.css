@@ -18,6 +18,7 @@
     color: #1A1C19;
     margin: 0;
     padding: 0;
+    scroll-behavior: smooth;
   }
 
   button,
@@ -41,19 +42,38 @@
   border: 2px solid #1A1C19;
   border-radius: 2px;
   box-shadow: 3px 3px 0px #1A1C19;
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease;
+}
+
+.brutal-card-hover:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0px #1A1C19;
 }
 
 .brutal-card-lg {
   border: 2px solid #1A1C19;
   border-radius: 2px;
   box-shadow: 4px 4px 0px #1A1C19;
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 150ms ease;
 }
 
 .brutal-btn {
   border: 2px solid #1A1C19;
   border-radius: 2px;
   box-shadow: 3px 3px 0px #1A1C19;
-  transition: transform 80ms ease, box-shadow 80ms ease, background-color 120ms ease;
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 120ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.brutal-btn:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0px #1A1C19;
 }
 
 .brutal-btn:active:not(:disabled) {
@@ -65,12 +85,34 @@
   border: 2px solid #1A1C19;
   border-radius: 2px;
   box-shadow: 4px 4px 0px #1A1C19;
-  transition: transform 80ms ease, box-shadow 80ms ease, background-color 120ms ease;
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 120ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.brutal-btn-lg:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 5px 5px 0px #1A1C19;
 }
 
 .brutal-btn-lg:active:not(:disabled) {
   transform: translate(2px, 2px);
   box-shadow: none;
+}
+
+.trapezoid-btn {
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), filter 150ms ease;
+}
+
+.trapezoid-btn:hover {
+  transform: translateY(-2px);
+  filter: drop-shadow(0 3px 0 #1A1C19);
+}
+
+.trapezoid-btn:active {
+  transform: translateY(2px);
+  filter: none;
 }
 
 .hatch-bg {
@@ -88,15 +130,23 @@
   image-rendering: crisp-edges;
 }
 
-/* Native <dialog> scroll containment (Modern Web Guidance) */
+/* Native <dialog> scroll containment & smooth pop-in */
 dialog:modal {
   overscroll-behavior: contain;
+}
+
+dialog[open] {
+  animation: dialogPop 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 dialog::backdrop {
   background: rgba(26, 28, 25, 0.58);
   overflow: hidden;
   overscroll-behavior: contain;
+}
+
+dialog[open]::backdrop {
+  animation: backdropFade 180ms ease-out forwards;
 }
 
 /* Subtle dot pattern for desktop outer background */
@@ -119,27 +169,151 @@ dialog::backdrop {
   scrollbar-width: none;
 }
 
+/* Keyframes */
+@keyframes viewEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes panelIn {
+  0% {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes cardIn {
+  0% {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes dialogPop {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes backdropFade {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes toastIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes checkPop {
+  0% {
+    transform: scale(0.5);
+  }
+  65% {
+    transform: scale(1.22);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
 @keyframes lalaFloat {
-  0%, 100% { transform: translateY(0px); }
-  50% { transform: translateY(-4px); }
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes sunPulse {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(1px) scale(1.015);
+  }
 }
 
 @keyframes bubblePop {
-  0% { opacity: 0; transform: translateY(6px); }
-  100% { opacity: 1; transform: translateY(0); }
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 @keyframes voiceBar {
-  0%, 100% { height: 6px; }
-  50% { height: 28px; }
+  0%, 100% {
+    height: 6px;
+  }
+  50% {
+    height: 28px;
+  }
+}
+
+.animate-view-enter {
+  animation: viewEnter 230ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-panel-in {
+  animation: panelIn 180ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-card-in {
+  animation: cardIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-toast-in {
+  animation: toastIn 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-check-pop {
+  animation: checkPop 220ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
 }
 
 .animate-lala-float {
   animation: lalaFloat 3s ease-in-out infinite;
 }
 
+.animate-sun-pulse {
+  animation: sunPulse 4.5s ease-in-out infinite;
+}
+
 .animate-bubble-pop {
-  animation: bubblePop 200ms ease-out forwards;
+  animation: bubblePop 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
 
 .voice-bar {
@@ -147,9 +321,12 @@ dialog::backdrop {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .animate-lala-float,
-  .animate-bubble-pop,
-  .voice-bar {
-    animation: none !important;
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

@@ -14,18 +14,23 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import {
+  formatRoutineScheduleSummary,
+  getRoutineTimeForDay,
   LGS_SUBJECT_SHORT,
   LGS_SUBJECTS,
   RESOURCE_CATEGORY_LABELS,
+  ROUTINE_TYPE_LABELS,
   toLocalISODate,
 } from '../data/lgsCurriculum';
 import { testGeminiApiKey } from '../services/geminiService';
 import type {
+  DayTimeSlot,
   LgsSubject,
   PageRoute,
   ResourceCategory,
   ResourceStatus,
   RoutineBlock,
+  RoutineType,
 } from '../types/lala';
 
 interface SettingsViewProps {
@@ -52,13 +57,15 @@ export function SettingsView({ onNavigate, onOpenWizard }: SettingsViewProps) {
   const [newResTotal, setNewResTotal] = useState('50');
   const [newResNote, setNewResNote] = useState('');
 
-  // Rutin ekleme / düzenleme
+  // Rutin ekleme / düzenleme (her gün ayrı saat destekli)
+  const [routineFilterDay, setRoutineFilterDay] = useState<number | 'all'>('all');
   const [editingRoutineId, setEditingRoutineId] = useState<string | null>(null);
   const [rtTitle, setRtTitle] = useState('');
-  const [rtType, setRtType] = useState<'okul' | 'dershane' | 'ozel_ders'>('dershane');
-  const [rtStart, setRtStart] = useState('16:30');
-  const [rtEnd, setRtEnd] = useState('19:15');
-  const [rtDays, setRtDays] = useState<number[]>([1, 3, 5]);
+  const [rtType, setRtType] = useState<RoutineType>('ozel_ders');
+  const [rtDays, setRtDays] = useState<number[]>([1]);
+  const [rtDayTimes, setRtDayTimes] = useState<Record<number, DayTimeSlot>>({
+    1: { startTime: '16:00', endTime: '19:00' },
+  });
 
   const [notice, setNotice] = useState('');
 
@@ -117,38 +124,99 @@ export function SettingsView({ onNavigate, onOpenWizard }: SettingsViewProps) {
     e.target.value = '';
   };
 
+  const defaultSlotForType = (t: RoutineType): DayTimeSlot => {
+    if (t === 'okul') return { startTime: '08:30', endTime: '15:10' };
+    if (t === 'deneme') return { startTime: '09:30', endTime: '12:15' };
+    if (t === 'ozel_ders') return { startTime: '16:00', endTime: '19:00' };
+    return { startTime: '16:30', endTime: '19:15' };
+  };
+
+  const toggleRoutineDay = (dayNum: number) => {
+    setRtDays((prev) => {
+      if (prev.includes(dayNum)) {
+        return prev.filter((d) => d !== dayNum);
+      }
+      const next = [...prev, dayNum].sort((a, b) => a - b);
+      setRtDayTimes((prevMap) => {
+        if (prevMap[dayNum]) return prevMap;
+        const firstExisting = prev.length > 0 ? prevMap[prev[0]] : undefined;
+        return {
+          ...prevMap,
+          [dayNum]: firstExisting ? { ...firstExisting } : defaultSlotForType(rtType),
+        };
+      });
+      return next;
+    });
+  };
+
+  const updateRoutineDayTime = (
+    dayNum: number,
+    field: 'startTime' | 'endTime',
+    value: string,
+  ) => {
+    setRtDayTimes((prev) => ({
+      ...prev,
+      [dayNum]: {
+        ...(prev[dayNum] ?? defaultSlotForType(rtType)),
+        [field]: value,
+      },
+    }));
+  };
+
+  const applyFirstDayToAll = () => {
+    if (rtDays.length < 2) return;
+    const base = rtDayTimes[rtDays[0]] ?? defaultSlotForType(rtType);
+    const next: Record<number, DayTimeSlot> = { ...rtDayTimes };
+    for (const d of rtDays) {
+      next[d] = { ...base };
+    }
+    setRtDayTimes(next);
+    showNotice(`${DAY_LABELS[rtDays[0] - 1]} saati seçili tüm günlere uygulandı.`);
+  };
+
   const startEditRoutine = (rt: RoutineBlock) => {
     setEditingRoutineId(rt.id);
     setRtTitle(rt.title);
     setRtType(rt.type);
-    setRtDays([...rt.days]);
-    setRtStart(rt.startTime);
-    setRtEnd(rt.endTime);
+    const sorted = [...rt.days].sort((a, b) => a - b);
+    setRtDays(sorted);
+    const map: Record<number, DayTimeSlot> = {};
+    for (const d of sorted) {
+      map[d] = { ...getRoutineTimeForDay(rt, d) };
+    }
+    setRtDayTimes(map);
   };
 
   const handleSaveRoutine = () => {
     if (!rtTitle.trim() || rtDays.length === 0) {
-      showNotice('Başlık ve en az 1 gün seç.');
+      showNotice('Başlık gir ve en az 1 gün seç.');
       return;
     }
-    if (rtStart >= rtEnd) {
-      showNotice('Bitiş saati başlangıç saatinden sonra olmalı.');
-      return;
+    const dayTimes: Partial<Record<number, DayTimeSlot>> = {};
+    for (const d of rtDays) {
+      const slot = rtDayTimes[d] ?? defaultSlotForType(rtType);
+      if (slot.startTime >= slot.endTime) {
+        showNotice(`${DAY_LABELS[d - 1]} için bitiş saati başlangıçtan sonra olmalı.`);
+        return;
+      }
+      dayTimes[d] = { startTime: slot.startTime, endTime: slot.endTime };
     }
-    const payload = {
+    const firstSlot = dayTimes[rtDays[0]] ?? defaultSlotForType(rtType);
+    const payload: Omit<RoutineBlock, 'id'> = {
       title: rtTitle.trim().toLocaleUpperCase('tr-TR'),
       type: rtType,
-      days: rtDays,
-      startTime: rtStart,
-      endTime: rtEnd,
+      days: [...rtDays].sort((a, b) => a - b),
+      startTime: firstSlot.startTime,
+      endTime: firstSlot.endTime,
+      dayTimes,
     };
     if (editingRoutineId) {
       app.updateRoutineBlock(editingRoutineId, payload);
       setEditingRoutineId(null);
-      showNotice('Rutin bloğu güncellendi.');
+      showNotice('Rutin bloğu gün bazlı saatleriyle güncellendi.');
     } else {
       app.addRoutineBlock(payload);
-      showNotice('Rutin bloğu eklendi.');
+      showNotice('Rutin bloğu gün bazlı saatleriyle eklendi.');
     }
     setRtTitle('');
   };
@@ -172,7 +240,7 @@ export function SettingsView({ onNavigate, onOpenWizard }: SettingsViewProps) {
 
       <main className="px-3 py-3 space-y-4">
         {notice && (
-          <div className="brutal-card bg-[#1A1C19] px-3 py-2 text-xs font-bold text-[#E2FA96]">
+          <div className="brutal-card animate-toast-in bg-[#1A1C19] px-3 py-2 text-xs font-bold text-[#E2FA96]">
             {notice}
           </div>
         )}
@@ -290,48 +358,120 @@ export function SettingsView({ onNavigate, onOpenWizard }: SettingsViewProps) {
           </div>
         </section>
 
-        {/* Okul / Dershane / Özel Ders Rutini */}
+        {/* Okul / Dershane / Özel Ders / Deneme Rutini */}
         <section className="brutal-card bg-white p-3 space-y-2.5">
-          <h2 className="font-pixel text-base font-bold">OKUL / KURS RUTİNİ</h2>
-          <div className="space-y-1.5">
-            {app.state.profile.routine.map((rt) => (
-              <div
-                key={rt.id}
-                className="flex items-center justify-between gap-2 border border-[#1A1C19] bg-[#FAFBF8] px-2.5 py-2 text-[11px]"
-              >
-                <div className="min-w-0">
-                  <p className="font-bold truncate">{rt.title}</p>
-                  <p className="text-[10px] text-[#8A8F86]">
-                    {rt.days.map((d) => DAY_LABELS[d - 1]).join(', ')} · {rt.startTime}–
-                    {rt.endTime}
-                  </p>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => startEditRoutine(rt)}
-                    className="text-[#8A8F86] hover:text-[#1A1C19]"
-                    aria-label={`${rt.title} düzenle`}
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => app.deleteRoutineBlock(rt.id)}
-                    className="text-[#8A8F86] hover:text-[#DC2626]"
-                    aria-label={`${rt.title} sil`}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
-            ))}
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="font-pixel text-base font-bold">OKUL / ÖZEL DERS / DENEME</h2>
+            <span className="border border-[#1A1C19] bg-[#E2FA96] px-1.5 py-0.5 text-[9px] font-bold">
+              GÜN BAZLI
+            </span>
           </div>
 
-          <div className="border-t border-dashed border-[#D6DEC8] pt-2 space-y-2">
+          {/* Gün filtresi */}
+          <div className="flex flex-wrap gap-1">
+            <button
+              type="button"
+              onClick={() => setRoutineFilterDay('all')}
+              className={`border border-[#1A1C19] px-1.5 py-0.5 text-[9px] font-bold ${
+                routineFilterDay === 'all' ? 'bg-[#1A1C19] text-[#E2FA96]' : 'bg-[#FAFBF8]'
+              }`}
+            >
+              TÜMÜ
+            </button>
+            {DAY_LABELS.map((lbl, idx) => {
+              const d = idx + 1;
+              return (
+                <button
+                  key={lbl}
+                  type="button"
+                  onClick={() => setRoutineFilterDay(d)}
+                  className={`border border-[#1A1C19] px-1.5 py-0.5 text-[9px] font-bold ${
+                    routineFilterDay === d ? 'bg-[#1A1C19] text-[#E2FA96]' : 'bg-[#FAFBF8]'
+                  }`}
+                >
+                  {lbl}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="space-y-1.5">
+            {app.state.profile.routine
+              .filter((rt) =>
+                routineFilterDay === 'all' ? true : rt.days.includes(routineFilterDay),
+              )
+              .map((rt) => {
+                const isDeneme = rt.type === 'deneme';
+                const isOzel = rt.type === 'ozel_ders';
+                const timeText =
+                  routineFilterDay === 'all'
+                    ? formatRoutineScheduleSummary(rt)
+                    : (() => {
+                        const slot = getRoutineTimeForDay(rt, routineFilterDay);
+                        return `${DAY_LABELS[routineFilterDay - 1]} ${slot.startTime}–${slot.endTime}`;
+                      })();
+                return (
+                  <div
+                    key={rt.id}
+                    className={`flex items-start justify-between gap-2 border border-[#1A1C19] px-2.5 py-2 text-[11px] ${
+                      isDeneme
+                        ? 'bg-[#E2FA96]/45'
+                        : isOzel
+                          ? 'bg-[#F0F0EC]'
+                          : 'bg-[#FAFBF8]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span
+                          className={`border border-[#1A1C19] px-1 py-0.5 text-[8px] font-bold uppercase ${
+                            isDeneme
+                              ? 'bg-[#1A1C19] text-[#E2FA96]'
+                              : isOzel
+                                ? 'bg-[#E2FA96] text-[#1A1C19]'
+                                : 'bg-white text-[#1A1C19]'
+                          }`}
+                        >
+                          {ROUTINE_TYPE_LABELS[rt.type]}
+                        </span>
+                        <p className="font-bold truncate">{rt.title}</p>
+                      </div>
+                      <p className="mt-1 text-[10px] text-[#1A1C19]/75 leading-snug">{timeText}</p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => startEditRoutine(rt)}
+                        className="text-[#8A8F86] hover:text-[#1A1C19]"
+                        aria-label={`${rt.title} düzenle`}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => app.deleteRoutineBlock(rt.id)}
+                        className="text-[#8A8F86] hover:text-[#DC2626]"
+                        aria-label={`${rt.title} sil`}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            {app.state.profile.routine.filter((rt) =>
+              routineFilterDay === 'all' ? true : rt.days.includes(routineFilterDay),
+            ).length === 0 && (
+              <p className="py-2 text-center text-[10px] text-[#8A8F86]">
+                Bu gün için kayıtlı okul/kurs/özel ders/deneme yok.
+              </p>
+            )}
+          </div>
+
+          <div className="border-t border-dashed border-[#D6DEC8] pt-2.5 space-y-2">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-bold">
-                {editingRoutineId ? 'RUTİNİ DÜZENLE' : 'YENİ RUTİN BLOĞU'}
+                {editingRoutineId ? 'RUTİNİ DÜZENLE' : 'YENİ RUTİN / ÖZEL DERS / DENEME EKLE'}
               </span>
               {editingRoutineId && (
                 <button
@@ -346,69 +486,121 @@ export function SettingsView({ onNavigate, onOpenWizard }: SettingsViewProps) {
                 </button>
               )}
             </div>
+
             <div className="grid grid-cols-2 gap-1.5">
               <input
                 type="text"
                 value={rtTitle}
                 onChange={(e) => setRtTitle(e.target.value)}
-                placeholder="örn: Fen Özel Ders"
+                placeholder={
+                  rtType === 'deneme'
+                    ? 'örn: Cumartesi LGS Deneme'
+                    : rtType === 'ozel_ders'
+                      ? 'örn: Matematik Özel Ders'
+                      : 'örn: Dershane / Kurs'
+                }
                 className="border-2 border-[#1A1C19] bg-[#FAFBF8] px-2 py-1 text-[11px]"
               />
               <select
                 value={rtType}
-                onChange={(e) => setRtType(e.target.value as 'okul' | 'dershane' | 'ozel_ders')}
-                className="border-2 border-[#1A1C19] bg-[#FAFBF8] px-1.5 py-1 text-[11px]"
+                onChange={(e) => {
+                  const nextType = e.target.value as RoutineType;
+                  setRtType(nextType);
+                  if (!editingRoutineId) {
+                    const slot = defaultSlotForType(nextType);
+                    const nextMap: Record<number, DayTimeSlot> = {};
+                    for (const d of rtDays) nextMap[d] = { ...slot };
+                    setRtDayTimes(nextMap);
+                  }
+                }}
+                aria-label="Rutin türü"
+                className="border-2 border-[#1A1C19] bg-[#FAFBF8] px-1.5 py-1 text-[11px] font-bold"
               >
                 <option value="okul">Okul</option>
                 <option value="dershane">Dershane / Kurs</option>
                 <option value="ozel_ders">Özel Ders</option>
+                <option value="deneme">Deneme Sınavı</option>
               </select>
             </div>
-            <div className="flex flex-wrap gap-1">
-              {DAY_LABELS.map((lbl, idx) => {
-                const dayNum = idx + 1;
-                const active = rtDays.includes(dayNum);
-                return (
+
+            {/* Gün seçici */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-[9px] font-bold text-[#8A8F86]">
+                  GÜNLERİ SEÇ (HER GÜNÜN SAATİNİ AYRI AYARLA)
+                </span>
+                {rtDays.length > 1 && (
                   <button
-                    key={lbl}
                     type="button"
-                    onClick={() =>
-                      setRtDays((prev) =>
-                        prev.includes(dayNum)
-                          ? prev.filter((d) => d !== dayNum)
-                          : [...prev, dayNum].sort(),
-                      )
-                    }
-                    className={`border border-[#1A1C19] px-1.5 py-0.5 text-[10px] font-bold ${
-                      active ? 'bg-[#E2FA96]' : 'bg-white'
-                    }`}
+                    onClick={applyFirstDayToAll}
+                    className="text-[9px] font-bold underline hover:bg-[#E2FA96] px-1"
                   >
-                    {lbl}
+                    İlk saati tümüne uygula
                   </button>
-                );
-              })}
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {DAY_LABELS.map((lbl, idx) => {
+                  const dayNum = idx + 1;
+                  const active = rtDays.includes(dayNum);
+                  return (
+                    <button
+                      key={lbl}
+                      type="button"
+                      onClick={() => toggleRoutineDay(dayNum)}
+                      className={`border border-[#1A1C19] px-2 py-0.5 text-[10px] font-bold ${
+                        active ? 'bg-[#E2FA96]' : 'bg-white'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-            <div className="grid grid-cols-[1fr_1fr_auto] gap-1.5">
-              <input
-                type="time"
-                value={rtStart}
-                onChange={(e) => setRtStart(e.target.value)}
-                className="border-2 border-[#1A1C19] px-1.5 py-1 text-[11px]"
-              />
-              <input
-                type="time"
-                value={rtEnd}
-                onChange={(e) => setRtEnd(e.target.value)}
-                className="border-2 border-[#1A1C19] px-1.5 py-1 text-[11px]"
-              />
-              <button
-                type="button"
-                onClick={handleSaveRoutine}
-                className="brutal-btn bg-[#E2FA96] px-2.5 py-1 text-[10px] font-bold"
-              >
-                {editingRoutineId ? 'GÜNCELLE' : '+ EKLE'}
-              </button>
-            </div>
+
+            {/* Seçili her gün için ayrı başlangıç-bitiş saat satırı */}
+            {rtDays.length > 0 && (
+              <div className="space-y-1.5 border-2 border-[#1A1C19] bg-[#FAFBF8] p-2">
+                {rtDays.map((dayNum) => {
+                  const slot = rtDayTimes[dayNum] ?? defaultSlotForType(rtType);
+                  return (
+                    <div
+                      key={dayNum}
+                      className="grid grid-cols-[44px_1fr_auto_1fr] items-center gap-1.5"
+                    >
+                      <span className="border border-[#1A1C19] bg-[#E2FA96] py-1 text-center text-[10px] font-bold">
+                        {DAY_LABELS[dayNum - 1]}
+                      </span>
+                      <input
+                        type="time"
+                        value={slot.startTime}
+                        onChange={(e) => updateRoutineDayTime(dayNum, 'startTime', e.target.value)}
+                        aria-label={`${DAY_LABELS[dayNum - 1]} başlangıç saati`}
+                        className="border-2 border-[#1A1C19] bg-white px-1.5 py-1 text-[11px] tabular-nums"
+                      />
+                      <span className="text-[10px] font-bold">–</span>
+                      <input
+                        type="time"
+                        value={slot.endTime}
+                        onChange={(e) => updateRoutineDayTime(dayNum, 'endTime', e.target.value)}
+                        aria-label={`${DAY_LABELS[dayNum - 1]} bitiş saati`}
+                        className="border-2 border-[#1A1C19] bg-white px-1.5 py-1 text-[11px] tabular-nums"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleSaveRoutine}
+              className="brutal-btn flex w-full items-center justify-center gap-1.5 bg-[#E2FA96] py-2 text-xs font-bold"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {editingRoutineId ? 'RUTİNİ GÜNCELLE' : 'RUTİN BLOĞU EKLE'}
+            </button>
           </div>
         </section>
 

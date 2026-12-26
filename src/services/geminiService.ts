@@ -5,21 +5,25 @@ import {
   calcNet,
   calcTotalNet,
   daysUntil,
+  formatRoutineScheduleSummary,
   formatTimeNow,
   generateSmartLocalPlan,
   isValidISODate,
   LGS_SUBJECTS,
   normalizeHHMM,
   RESOURCE_CATEGORY_LABELS,
+  ROUTINE_TYPE_LABELS,
   toLocalISODate,
 } from '../data/lgsCurriculum';
 import { loadChatImage } from './imageStore';
 import type {
   AppState,
   ChatMessage,
+  DayTimeSlot,
   LgsSubject,
   ResourceCategory,
   RoutineBlock,
+  RoutineType,
   SubjectScore,
 } from '../types/lala';
 import type { AddTaskInput, BatchTaskInput } from '../context/AppContext';
@@ -33,7 +37,6 @@ const MODEL_FALLBACK_CHAIN: Array<{ model: string; thinkingLevel: 'low' | 'minim
 ];
 
 const REQUEST_TIMEOUT_MS = 20_000;
-const DAY_NAMES = ['', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
 
 function normalizeSubject(raw: string | undefined): LgsSubject {
   const val = (raw ?? '').toLocaleLowerCase('tr-TR');
@@ -79,11 +82,11 @@ export function buildLalaSystemInstruction(state: AppState, now: Date = new Date
 
   const routineText =
     state.profile.routine.length === 0
-      ? 'henüz okul/kurs saati girilmemiş'
+      ? 'henüz okul/kurs/özel ders/deneme saati girilmemiş'
       : state.profile.routine
           .map(
             (r) =>
-              `- ${r.title} (${r.type}): ${r.days.map((d) => DAY_NAMES[d]).join(',')} ${r.startTime}-${r.endTime}`,
+              `- ${r.title} (${ROUTINE_TYPE_LABELS[r.type]}): ${formatRoutineScheduleSummary(r)}`,
           )
           .join('\n');
 
@@ -295,20 +298,34 @@ export const LALA_TOOLS: Interactions.Tool[] = [
   {
     type: 'function',
     name: 'update_student_schedule',
-    description: 'Okul, dershane/kurs veya özel ders saatlerini ekler, günceller veya kaldırır.',
+    description:
+      'Okul, dershane/kurs, özel ders veya deneme sınavı saatlerini ekler, günceller veya kaldırır. Her gün farklı saat varsa daySchedules dizisiyle güne özel saat verilebilir.',
     parameters: {
       type: 'object',
       properties: {
         action: { type: 'string', enum: ['add', 'update', 'remove'] },
         title: { type: 'string' },
-        type: { type: 'string', enum: ['okul', 'dershane', 'ozel_ders'] },
+        type: { type: 'string', enum: ['okul', 'dershane', 'ozel_ders', 'deneme'] },
         days: {
           type: 'array',
           items: { type: 'number' },
-          description: '1=Pazartesi ... 7=Pazar',
+          description: '1=Pazartesi ... 7=Pazar (tüm günler aynı saatse kullanılır)',
         },
-        startTime: { type: 'string', description: 'HH:MM' },
-        endTime: { type: 'string', description: 'HH:MM' },
+        startTime: { type: 'string', description: 'Varsayılan başlangıç HH:MM' },
+        endTime: { type: 'string', description: 'Varsayılan bitiş HH:MM' },
+        daySchedules: {
+          type: 'array',
+          description: 'Her gün farklı saat olduğunda gün bazlı saat listesi.',
+          items: {
+            type: 'object',
+            properties: {
+              day: { type: 'number', description: '1=Pzt ... 7=Paz' },
+              startTime: { type: 'string', description: 'HH:MM' },
+              endTime: { type: 'string', description: 'HH:MM' },
+            },
+            required: ['day', 'startTime', 'endTime'],
+          },
+        },
       },
       required: ['action', 'title'],
     },
@@ -611,35 +628,63 @@ function executeToolCall(
       executors.deleteRoutineBlock(existing.id);
       return { result: `${existing.title} programdan çıkarıldı.`, badge: `RUTİN - ${title}` };
     }
-    const blockType =
-      args.type === 'okul' || args.type === 'ozel_ders' ? args.type : 'dershane';
-    const days =
+    const blockType: RoutineType =
+      args.type === 'okul' || args.type === 'ozel_ders' || args.type === 'deneme'
+        ? args.type
+        : 'dershane';
+
+    const dayTimes: Partial<Record<number, DayTimeSlot>> = {};
+    const scheduleDays: number[] = [];
+
+    if (Array.isArray(args.daySchedules) && args.daySchedules.length > 0) {
+      for (const entry of args.daySchedules) {
+        if (!entry || typeof entry !== 'object') continue;
+        const obj = entry as Record<string, unknown>;
+        const d = Number(obj.day);
+        if (d < 1 || d > 7) continue;
+        const s = normalizeHHMM(String(obj.startTime || '16:00'), '16:00');
+        const e = normalizeHHMM(String(obj.endTime || '19:00'), '19:00');
+        if (s < e) {
+          dayTimes[d] = { startTime: s, endTime: e };
+          if (!scheduleDays.includes(d)) scheduleDays.push(d);
+        }
+      }
+    }
+
+    const fallbackDays =
       Array.isArray(args.days) && args.days.length > 0
         ? args.days.map(Number).filter((d) => d >= 1 && d <= 7)
         : [1, 2, 3, 4, 5];
-    const startTime = normalizeHHMM(String(args.startTime || '16:30'), '16:30');
-    const endTime = normalizeHHMM(String(args.endTime || '19:15'), '19:15');
-    if (action === 'update' && existing) {
-      executors.updateRoutineBlock(existing.id, {
-        title: title.toLocaleUpperCase('tr-TR'),
-        type: blockType,
-        days,
-        startTime,
-        endTime,
-      });
-      return {
-        result: `${existing.title} güncellendi (${startTime}-${endTime}).`,
-        badge: `RUTİN ${startTime}`,
-      };
+    const days = (scheduleDays.length > 0 ? scheduleDays : fallbackDays).sort((a, b) => a - b);
+
+    const firstDaySlot = dayTimes[days[0]];
+    const startTime = firstDaySlot?.startTime ?? normalizeHHMM(String(args.startTime || '16:30'), '16:30');
+    const endTime = firstDaySlot?.endTime ?? normalizeHHMM(String(args.endTime || '19:15'), '19:15');
+    for (const d of days) {
+      if (!dayTimes[d]) dayTimes[d] = { startTime, endTime };
     }
-    executors.addRoutineBlock({
+
+    const payload: Omit<RoutineBlock, 'id'> = {
       title: title.toLocaleUpperCase('tr-TR'),
       type: blockType,
       days,
       startTime,
       endTime,
-    });
-    return { result: `${title} eklendi (${startTime}-${endTime}).`, badge: `RUTİN + ${startTime}` };
+      dayTimes,
+    };
+
+    if (action === 'update' && existing) {
+      executors.updateRoutineBlock(existing.id, payload);
+      return {
+        result: `${existing.title} güncellendi: ${formatRoutineScheduleSummary({ ...existing, ...payload })}.`,
+        badge: `RUTİN ${startTime}`,
+      };
+    }
+    executors.addRoutineBlock(payload);
+    return {
+      result: `${title} eklendi: ${formatRoutineScheduleSummary({ id: 'tmp', ...payload })}.`,
+      badge: `RUTİN + ${ROUTINE_TYPE_LABELS[blockType].toLocaleUpperCase('tr-TR')}`,
+    };
   }
 
   return { result: 'Bilinmeyen araç.', badge: 'ARAÇ' };

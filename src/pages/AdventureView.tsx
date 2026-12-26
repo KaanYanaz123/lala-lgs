@@ -261,7 +261,7 @@ export function AdventureView({ onNavigate }: AdventureViewProps) {
 
       <main className="px-3 py-3 space-y-4">
         {toast && (
-          <div className="brutal-card bg-[#1A1C19] px-3 py-2 text-xs font-bold text-[#E2FA96]">
+          <div className="brutal-card animate-toast-in bg-[#1A1C19] px-3 py-2 text-xs font-bold text-[#E2FA96]">
             {toast}
           </div>
         )}
