@@ -612,23 +612,33 @@ export function SettingsView({ onNavigate, onOpenWizard }: SettingsViewProps) {
           </h2>
 
           <div className="flex flex-wrap gap-1 pb-1">
-            {[...LGS_SUBJECTS, 'Genel' as const].map((sub) => (
-              <button
-                key={sub}
-                type="button"
-                onClick={() => {
-                  setSelectedSubject(sub);
-                  setNewResCat(sub === 'Genel' ? 'deneme_genel' : 'yedek_kaynak');
-                }}
-                className={`shrink-0 border-2 border-[#1A1C19] px-2.5 py-1 text-[10px] font-bold ${
-                  selectedSubject === sub
-                    ? 'bg-[#1A1C19] text-[#E2FA96]'
-                    : 'bg-[#FAFBF8] text-[#1A1C19]'
-                }`}
-              >
-                {sub === 'Genel' ? 'GENEL DENEME' : LGS_SUBJECT_SHORT[sub]}
-              </button>
-            ))}
+            {[...LGS_SUBJECTS, 'Genel' as const].map((sub) => {
+              const count = app.state.resources.filter(
+                (r) =>
+                  r.subject === sub &&
+                  (sub === 'Genel' ||
+                    (r.category !== 'meb_ders' &&
+                      r.category !== 'meb_calisma' &&
+                      r.category !== 'meb_ornek')),
+              ).length;
+              return (
+                <button
+                  key={sub}
+                  type="button"
+                  onClick={() => {
+                    setSelectedSubject(sub);
+                    setNewResCat(sub === 'Genel' ? 'deneme_genel' : 'yedek_kaynak');
+                  }}
+                  className={`shrink-0 border-2 border-[#1A1C19] px-2.5 py-1 text-[10px] font-bold ${
+                    selectedSubject === sub
+                      ? 'bg-[#1A1C19] text-[#E2FA96]'
+                      : 'bg-[#FAFBF8] text-[#1A1C19]'
+                  }`}
+                >
+                  {sub === 'Genel' ? 'GENEL DENEME' : LGS_SUBJECT_SHORT[sub]} ({count})
+                </button>
+              );
+            })}
           </div>
 
           {selectedSubject !== 'Genel' && (

@@ -12,6 +12,8 @@ import {
   addDaysISO,
   calculateStreakDays,
   createDemoState,
+  createPresetResources,
+  createPresetRoutine,
   findNextFreeSlot,
   formatTimeNow,
   generatePixelArtwork,
@@ -45,6 +47,8 @@ import type {
 } from '../types/lala';
 
 const STORAGE_KEY = 'lala_lgs_state_v1';
+const PRESET_REV_KEY = 'lala_lgs_preset_rev';
+const CURRENT_PRESET_REV = '2026-12-26-user-books-schedule-v1';
 
 export function makeId(prefix = 'id'): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -107,12 +111,33 @@ function loadInitialState(): AppState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      // İlk kez açan kullanıcı için 3 adımlı kurulum sihirbazı + tek tık Demo seçeneği
-      return createDemoState(new Date(), { onboarded: false });
+      localStorage.setItem(PRESET_REV_KEY, CURRENT_PRESET_REV);
+      return createDemoState(new Date(), { onboarded: true });
     }
     const parsed = JSON.parse(raw) as Partial<AppState>;
-    const sanitized = sanitizeImportedState(parsed, '');
-    if (!sanitized) return createDemoState(new Date(), { onboarded: false });
+    let sanitized = sanitizeImportedState(parsed, '');
+    if (!sanitized) {
+      localStorage.setItem(PRESET_REV_KEY, CURRENT_PRESET_REV);
+      return createDemoState(new Date(), { onboarded: true });
+    }
+    // Fotoğraflardan yüklenen yeni kitaplık ve özel ders/deneme saatlerini mevcut tarayıcılara tek seferlik uygula
+    // (API anahtarı, sohbet geçmişi, denemeler ve profil bilgileri korunur)
+    if (localStorage.getItem(PRESET_REV_KEY) !== CURRENT_PRESET_REV) {
+      const existingSchool = sanitized.profile.routine.find((r) => r.type === 'okul');
+      const presetRoutine = createPresetRoutine().map((r) =>
+        r.type === 'okul' && existingSchool ? existingSchool : r,
+      );
+      sanitized = {
+        ...sanitized,
+        profile: {
+          ...sanitized.profile,
+          onboarded: true,
+          routine: presetRoutine,
+        },
+        resources: createPresetResources(),
+      };
+      localStorage.setItem(PRESET_REV_KEY, CURRENT_PRESET_REV);
+    }
     // Eski sürümden kalan inline imageDataUrl varsa IndexedDB'ye arka planda taşı
     for (const m of sanitized.messages) {
       if (m.imageDataUrl && !m.imageId) {
@@ -123,7 +148,7 @@ function loadInitialState(): AppState {
     }
     return sanitized;
   } catch {
-    return createDemoState(new Date(), { onboarded: false });
+    return createDemoState(new Date(), { onboarded: true });
   }
 }
 
