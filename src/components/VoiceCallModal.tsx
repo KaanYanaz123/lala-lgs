@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, PhoneOff, Send, Volume2, VolumeX, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { sendMessageToLala } from '../services/geminiService';
+import { formatTimeNow, toLocalISODate } from '../data/lgsCurriculum';
+import { explainGeminiErrorTR, sendMessageToLala } from '../services/geminiService';
+import type { ChatMessage } from '../types/lala';
 import { PixelLala } from './PixelLala';
 
 interface VoiceCallModalProps {
@@ -26,10 +28,9 @@ type SpeechCtor = new () => SpeechRecognitionInstance;
 export function VoiceCallModal({ open, onClose, onNeedApiKey }: VoiceCallModalProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
-  const stateRef = useRef<ReturnType<typeof useApp>['state'] | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   const app = useApp();
-  stateRef.current = app.state;
 
   const [seconds, setSeconds] = useState(0);
   const [listening, setListening] = useState(false);
@@ -41,13 +42,36 @@ export function VoiceCallModal({ open, onClose, onNeedApiKey }: VoiceCallModalPr
   const [statusNote, setStatusNote] = useState('dinliyorum, konuşabilirsin');
   const [transcript, setTranscript] = useState<Array<{ role: 'user' | 'lala'; text: string }>>([]);
 
+  // Güncel ref'ler: stale closure ve kapanış sonrası konuşmayı tamamen engeller
+  const openRef = useRef(open);
+  openRef.current = open;
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+  const thinkingRef = useRef(thinking);
+  thinkingRef.current = thinking;
+  const transcriptRef = useRef(transcript);
+  transcriptRef.current = transcript;
+  const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
+
   const speechSupported =
     typeof window !== 'undefined' &&
     Boolean(
-      (window as unknown as { SpeechRecognition?: SpeechCtor; webkitSpeechRecognition?: SpeechCtor })
-        .SpeechRecognition ||
+      (window as unknown as { SpeechRecognition?: SpeechCtor }).SpeechRecognition ||
         (window as unknown as { webkitSpeechRecognition?: SpeechCtor }).webkitSpeechRecognition,
     );
+
+  // Tarayıcı ses listesini asenkron olarak dinle (Chrome/Safari başlangıçta boş döner)
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const syncVoices = () => {
+      voicesRef.current = window.speechSynthesis.getVoices();
+    };
+    syncVoices();
+    window.speechSynthesis.addEventListener?.('voiceschanged', syncVoices);
+    return () => {
+      window.speechSynthesis.removeEventListener?.('voiceschanged', syncVoices);
+    };
+  }, []);
 
   useEffect(() => {
     const dlg = dialogRef.current;
@@ -56,7 +80,10 @@ export function VoiceCallModal({ open, onClose, onNeedApiKey }: VoiceCallModalPr
       dlg.showModal();
       setSeconds(0);
       setTranscript([]);
+      transcriptRef.current = [];
       setLiveInput('');
+      setThinking(false);
+      thinkingRef.current = false;
       setStatusNote(
         app.effectiveApiKey
           ? speechSupported
@@ -65,9 +92,10 @@ export function VoiceCallModal({ open, onClose, onNeedApiKey }: VoiceCallModalPr
           : 'sesli koç için önce gemini api anahtarı ekle',
       );
     } else if (!open && dlg.open) {
-      dlg.close();
+      abortRef.current?.abort();
       recognitionRef.current?.stop();
       window.speechSynthesis?.cancel();
+      dlg.close();
     }
   }, [open, app.effectiveApiKey, speechSupported]);
 
@@ -78,15 +106,24 @@ export function VoiceCallModal({ open, onClose, onNeedApiKey }: VoiceCallModalPr
   }, [open]);
 
   const speakTurkish = (text: string) => {
-    if (muted || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    if (
+      !openRef.current ||
+      mutedRef.current ||
+      typeof window === 'undefined' ||
+      !('speechSynthesis' in window)
+    ) {
+      return;
+    }
     window.speechSynthesis.cancel();
     const utter = new SpeechSynthesisUtterance(text);
     utter.lang = 'tr-TR';
     utter.rate = 1.02;
-    const voices = window.speechSynthesis.getVoices();
+    const voices = voicesRef.current.length > 0 ? voicesRef.current : window.speechSynthesis.getVoices();
     const trVoice = voices.find((v) => v.lang.toLowerCase().startsWith('tr'));
     if (trVoice) utter.voice = trVoice;
-    utter.onstart = () => setSpeaking(true);
+    utter.onstart = () => {
+      if (openRef.current) setSpeaking(true);
+    };
     utter.onend = () => setSpeaking(false);
     utter.onerror = () => setSpeaking(false);
     window.speechSynthesis.speak(utter);
@@ -94,25 +131,49 @@ export function VoiceCallModal({ open, onClose, onNeedApiKey }: VoiceCallModalPr
 
   const askLala = async (spoken: string) => {
     const clean = spoken.trim();
-    if (!clean) return;
+    if (!clean || thinkingRef.current || !openRef.current) return;
     if (!app.effectiveApiKey) {
       onNeedApiKey();
       return;
     }
-    setTranscript((prev) => [...prev, { role: 'user', text: clean }]);
+
+    const prevCallHistory: ChatMessage[] = transcriptRef.current.map((t, idx) => ({
+      id: `vc-${idx}`,
+      role: t.role,
+      text: t.text,
+      timestamp: new Date().toISOString(),
+      dateKey: toLocalISODate(),
+      timeLabel: formatTimeNow(),
+    }));
+
+    const nextTranscript = [...transcriptRef.current, { role: 'user' as const, text: clean }];
+    transcriptRef.current = nextTranscript;
+    setTranscript(nextTranscript);
     setLiveInput('');
     setThinking(true);
+    thinkingRef.current = true;
     setStatusNote('lala düşünüyor...');
+
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
 
     try {
       const result = await sendMessageToLala({
         apiKey: app.effectiveApiKey,
-        history: app.state.messages,
+        // Görüşme içi transkripti de geçmişe ekle ki Lala aynı görüşmede söylediklerini hatırlasın
+        history: [...app.getLiveState().messages.slice(-8), ...prevCallHistory],
         userText: clean,
+        signal: controller.signal,
+        onStatus: (st) => {
+          if (openRef.current) setStatusNote(st);
+        },
         executors: {
-          getState: () => stateRef.current ?? app.state,
+          getState: app.getLiveState,
           addTask: app.addTask,
+          addTasksBatch: app.addTasksBatch,
           updateTask: app.updateTask,
+          setTaskCompleted: app.setTaskCompleted,
           deleteTask: app.deleteTask,
           getSuggestedSourceNote: app.getSuggestedSourceNote,
           addResource: app.addResource,
@@ -125,8 +186,11 @@ export function VoiceCallModal({ open, onClose, onNeedApiKey }: VoiceCallModalPr
           deleteRoutineBlock: app.deleteRoutineBlock,
         },
       });
+      if (!openRef.current) return;
       const combined = result.bubbles.join(' ');
-      setTranscript((prev) => [...prev, { role: 'lala', text: combined }]);
+      const updated = [...transcriptRef.current, { role: 'lala' as const, text: combined }];
+      transcriptRef.current = updated;
+      setTranscript(updated);
       setStatusNote(
         result.toolBadges.length > 0
           ? `yapıldı: ${result.toolBadges.join(', ')}`
@@ -134,18 +198,26 @@ export function VoiceCallModal({ open, onClose, onNeedApiKey }: VoiceCallModalPr
       );
       speakTurkish(combined);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'bağlantı hatası';
-      setTranscript((prev) => [...prev, { role: 'lala', text: `ulaşamadım: ${msg}` }]);
+      if (!openRef.current) return;
+      const msg = explainGeminiErrorTR(err);
+      const updated = [...transcriptRef.current, { role: 'lala' as const, text: msg }];
+      transcriptRef.current = updated;
+      setTranscript(updated);
       setStatusNote('tekrar deneyebilirsin');
     } finally {
-      setThinking(false);
+      thinkingRef.current = false;
+      if (openRef.current) setThinking(false);
     }
   };
 
   const toggleListen = () => {
-    if (!speechSupported) return;
+    if (!speechSupported || thinkingRef.current) return;
     if (listening) {
-      recognitionRef.current?.stop();
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // ignore
+      }
       setListening(false);
       return;
     }
@@ -154,6 +226,8 @@ export function VoiceCallModal({ open, onClose, onNeedApiKey }: VoiceCallModalPr
       (window as unknown as { webkitSpeechRecognition?: SpeechCtor }).webkitSpeechRecognition;
     if (!Ctor) return;
     window.speechSynthesis?.cancel();
+    setSpeaking(false);
+
     const rec = new Ctor();
     rec.lang = 'tr-TR';
     rec.continuous = false;
@@ -168,7 +242,11 @@ export function VoiceCallModal({ open, onClose, onNeedApiKey }: VoiceCallModalPr
       }
       setLiveInput(interim || finalStr);
       if (finalStr.trim()) {
-        rec.stop();
+        try {
+          rec.stop();
+        } catch {
+          // ignore
+        }
         setListening(false);
         void askLala(finalStr);
       }
@@ -179,18 +257,42 @@ export function VoiceCallModal({ open, onClose, onNeedApiKey }: VoiceCallModalPr
     };
     rec.onend = () => setListening(false);
     recognitionRef.current = rec;
-    setListening(true);
-    setStatusNote('dinliyorum...');
-    rec.start();
+    try {
+      rec.start();
+      setListening(true);
+      setStatusNote('dinliyorum...');
+    } catch {
+      setListening(false);
+      setStatusNote('mikrofon başlatılamadı, tekrar dene');
+    }
+  };
+
+  const handleToggleMute = () => {
+    const nextMuted = !muted;
+    setMuted(nextMuted);
+    mutedRef.current = nextMuted;
+    if (nextMuted) {
+      window.speechSynthesis?.cancel();
+      setSpeaking(false);
+    }
   };
 
   const handleEndCall = () => {
-    recognitionRef.current?.stop();
+    openRef.current = false;
+    abortRef.current?.abort();
+    try {
+      recognitionRef.current?.stop();
+    } catch {
+      // ignore
+    }
     window.speechSynthesis?.cancel();
-    if (transcript.length > 0) {
+    setSpeaking(false);
+    setListening(false);
+
+    if (transcriptRef.current.length > 0) {
       const mins = Math.floor(seconds / 60);
       const secs = seconds % 60;
-      const summaryLines = transcript
+      const summaryLines = transcriptRef.current
         .slice(-4)
         .map((t) => `${t.role === 'user' ? 'sen' : 'lala'}: ${t.text}`)
         .join(' / ');
@@ -218,13 +320,13 @@ export function VoiceCallModal({ open, onClose, onNeedApiKey }: VoiceCallModalPr
         e.preventDefault();
         handleEndCall();
       }}
-      className="m-auto w-[calc(100%-1rem)] max-w-[420px] border-2 border-[#1A1C19] bg-[#FAFBF8] p-0 text-[#1A1C19] shadow-[5px_5px_0px_#1A1C19] open:flex open:flex-col h-[88vh] max-h-[760px]"
+      className="m-auto w-[calc(100%-1rem)] max-w-[420px] border-2 border-[#1A1C19] bg-[#FAFBF8] p-0 text-[#1A1C19] shadow-[5px_5px_0px_#1A1C19] open:flex open:flex-col h-[88dvh] max-h-[760px]"
     >
       <div className="flex items-center justify-between border-b-2 border-[#1A1C19] bg-[#1A1C19] px-3 py-2.5 text-white">
         <div>
-          <h1 id="voice-call-title" className="font-pixel text-base tracking-wide text-[#E2FA96]">
+          <h2 id="voice-call-title" className="font-pixel text-base tracking-wide text-[#E2FA96]">
             LALA SESLİ KOÇ
-          </h1>
+          </h2>
           <p className="text-[11px] text-white/80 tabular-nums">
             SÜRE {mm}:{ss}
           </p>
@@ -239,10 +341,9 @@ export function VoiceCallModal({ open, onClose, onNeedApiKey }: VoiceCallModalPr
         </button>
       </div>
 
-      {/* Üst karakter ve ses dalgası */}
       <div className="flex flex-col items-center gap-3 border-b-2 border-[#1A1C19] bg-[#FFFFFF] px-4 py-5">
         <PixelLala
-          mood={speaking ? 'happy' : thinking ? 'focus' : listening ? 'calm' : 'calm'}
+          mood={speaking ? 'happy' : thinking ? 'focus' : 'calm'}
           size={92}
           className={speaking || listening ? 'animate-lala-float' : ''}
         />
@@ -265,22 +366,19 @@ export function VoiceCallModal({ open, onClose, onNeedApiKey }: VoiceCallModalPr
         )}
       </div>
 
-      {/* Transkript */}
       <div className="flex-1 overflow-y-auto p-3 space-y-2">
         {transcript.length === 0 ? (
           <div className="border-2 border-dashed border-[#8A8F86] p-3 text-center text-[11px] text-[#8A8F86]">
             görüşme bitince özet otomatik sohbete düşer.
             <br />
-            “bugün matematikten ne çözeyim?” diye sorabilirsin.
+            “bana yarın için lgs programı yap” diyebilirsin.
           </div>
         ) : (
           transcript.map((item, idx) => (
             <div
               key={idx}
               className={`max-w-[88%] border-2 border-[#1A1C19] px-2.5 py-1.5 text-xs ${
-                item.role === 'user'
-                  ? 'ml-auto bg-[#E2FA96]'
-                  : 'mr-auto bg-[#F0F0EC]'
+                item.role === 'user' ? 'ml-auto bg-[#E2FA96]' : 'mr-auto bg-[#F0F0EC]'
               }`}
             >
               {item.text}
@@ -289,12 +387,11 @@ export function VoiceCallModal({ open, onClose, onNeedApiKey }: VoiceCallModalPr
         )}
       </div>
 
-      {/* Yedek yazılı giriş + kontroller */}
       <div className="border-t-2 border-[#1A1C19] bg-white p-3 space-y-2.5">
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            if (!fallbackText.trim()) return;
+            if (!fallbackText.trim() || thinking) return;
             const txt = fallbackText;
             setFallbackText('');
             void askLala(txt);
@@ -307,14 +404,16 @@ export function VoiceCallModal({ open, onClose, onNeedApiKey }: VoiceCallModalPr
           <input
             id="voice-fallback-input"
             type="text"
+            disabled={thinking}
             value={fallbackText}
             onChange={(e) => setFallbackText(e.target.value)}
             placeholder="mikrofonsuz hızlı mesaj..."
-            className="flex-1 border-2 border-[#1A1C19] bg-[#FAFBF8] px-2.5 py-1.5 text-xs focus:outline-none"
+            className="flex-1 border-2 border-[#1A1C19] bg-[#FAFBF8] px-2.5 py-1.5 text-xs focus:outline-none disabled:opacity-60"
           />
           <button
             type="submit"
-            className="brutal-btn flex h-9 w-9 items-center justify-center bg-[#1A1C19] text-[#E2FA96]"
+            disabled={thinking || !fallbackText.trim()}
+            className="brutal-btn flex h-9 w-9 items-center justify-center bg-[#1A1C19] text-[#E2FA96] disabled:opacity-50"
             aria-label="Gönder"
           >
             <Send className="h-4 w-4" />
@@ -324,7 +423,7 @@ export function VoiceCallModal({ open, onClose, onNeedApiKey }: VoiceCallModalPr
         <div className="flex items-center justify-center gap-3">
           <button
             type="button"
-            onClick={() => setMuted((m) => !m)}
+            onClick={handleToggleMute}
             className="brutal-btn flex h-12 w-12 items-center justify-center bg-white"
             aria-label={muted ? 'Sesi aç' : 'Sesi kapat'}
           >

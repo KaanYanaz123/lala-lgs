@@ -21,6 +21,7 @@ interface ImageAnnotatorModalProps {
 type DrawTool = 'pen' | 'highlighter' | 'rect' | 'crop';
 
 const COLORS = ['#1A1C19', '#DC2626', '#E2FA96', '#2563EB'];
+const MAX_DIM = 720;
 
 export function ImageAnnotatorModal({
   open,
@@ -37,10 +38,14 @@ export function ImageAnnotatorModal({
   const [lineWidth, setLineWidth] = useState<number>(4);
   const [note, setNote] = useState('');
   const [history, setHistory] = useState<string[]>([]);
-  const [cropRect, setCropRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
+  const [cropRect, setCropRect] = useState<{ x: number; y: number; w: number; h: number } | null>(
+    null,
+  );
 
   const drawingRef = useRef(false);
   const startPtRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const lastPtRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const strokePtsRef = useRef<Array<{ x: number; y: number }>>([]);
   const snapshotRef = useRef<ImageData | null>(null);
 
   useEffect(() => {
@@ -58,16 +63,17 @@ export function ImageAnnotatorModal({
     img.onload = () => {
       const canvas = canvasRef.current;
       if (!canvas) return;
-      const maxW = 760;
-      const scale = Math.min(1, maxW / img.width);
+      // Hem genişlik hem yükseklikte MAX_DIM sınırla (dikey telefon ekran görüntüleri şişmesin)
+      const scale = Math.min(1, MAX_DIM / img.width, MAX_DIM / img.height);
       canvas.width = Math.max(1, Math.round(img.width * scale));
       canvas.height = Math.max(1, Math.round(img.height * scale));
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      snapshotRef.current = ctx.getImageData(0, 0, canvas.width, canvas.height);
       if (resetHistory) {
-        setHistory([canvas.toDataURL('image/jpeg', 0.88)]);
+        setHistory([canvas.toDataURL('image/jpeg', 0.8)]);
       }
     };
     img.src = dataUrl;
@@ -78,6 +84,14 @@ export function ImageAnnotatorModal({
       drawDataUrlToCanvas(baseImage, true);
     }
   }, [baseImage]);
+
+  const restoreCleanBeforeOverlay = () => {
+    if (tool === 'crop' && snapshotRef.current && canvasRef.current) {
+      const ctx = canvasRef.current.getContext('2d');
+      ctx?.putImageData(snapshotRef.current, 0, 0);
+      setCropRect(null);
+    }
+  };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -93,10 +107,15 @@ export function ImageAnnotatorModal({
     e.target.value = '';
   };
 
+  /**
+   * Canvas CSS kutusu görselin kendi oranına birebir eşit olduğu için
+   * (max-w-full max-h-[300px] w-auto h-auto mx-auto), rect tam olarak çizim alanını verir.
+   */
   const getCanvasPoint = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return { x: 0, y: 0 };
     const rect = canvas.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) return { x: 0, y: 0 };
     return {
       x: ((e.clientX - rect.left) / rect.width) * canvas.width,
       y: ((e.clientY - rect.top) / rect.height) * canvas.height,
@@ -106,8 +125,32 @@ export function ImageAnnotatorModal({
   const pushSnapshot = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const url = canvas.toDataURL('image/jpeg', 0.88);
+    const url = canvas.toDataURL('image/jpeg', 0.8);
     setHistory((prev) => [...prev.slice(-14), url]);
+  };
+
+  const renderHighlighterStroke = (
+    ctx: CanvasRenderingContext2D,
+    pts: Array<{ x: number; y: number }>,
+  ) => {
+    if (!snapshotRef.current || pts.length === 0) return;
+    ctx.putImageData(snapshotRef.current, 0, 0);
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = color;
+    ctx.globalAlpha = 0.36;
+    ctx.lineWidth = lineWidth * 4.2;
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) {
+      ctx.lineTo(pts[i].x, pts[i].y);
+    }
+    if (pts.length === 1) {
+      ctx.lineTo(pts[0].x + 0.1, pts[0].y + 0.1);
+    }
+    ctx.stroke();
+    ctx.restore();
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -119,20 +162,29 @@ export function ImageAnnotatorModal({
     const pt = getCanvasPoint(e);
     drawingRef.current = true;
     startPtRef.current = pt;
-    snapshotRef.current = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    lastPtRef.current = pt;
 
-    if (tool === 'pen' || tool === 'highlighter') {
+    // Kırpma modunda önceki overlay varsa temiz anlık görüntüden başla
+    if (tool === 'crop' && cropRect && snapshotRef.current) {
+      ctx.putImageData(snapshotRef.current, 0, 0);
+    } else {
+      snapshotRef.current = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    }
+
+    if (tool === 'pen') {
       ctx.save();
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.strokeStyle = color;
-      ctx.globalAlpha = tool === 'highlighter' ? 0.38 : 1;
-      ctx.lineWidth = tool === 'highlighter' ? lineWidth * 4.2 : lineWidth;
+      ctx.lineWidth = lineWidth;
       ctx.beginPath();
       ctx.moveTo(pt.x, pt.y);
       ctx.lineTo(pt.x + 0.1, pt.y + 0.1);
       ctx.stroke();
       ctx.restore();
+    } else if (tool === 'highlighter') {
+      strokePtsRef.current = [pt];
+      renderHighlighterStroke(ctx, strokePtsRef.current);
     } else if (tool === 'crop') {
       setCropRect({ x: pt.x, y: pt.y, w: 0, h: 0 });
     }
@@ -146,16 +198,22 @@ export function ImageAnnotatorModal({
     if (!ctx) return;
     const pt = getCanvasPoint(e);
 
-    if (tool === 'pen' || tool === 'highlighter') {
+    if (tool === 'pen') {
+      // Her harekette sadece son segmenti çiz (O(1), sıfır gecikme)
       ctx.save();
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.strokeStyle = color;
-      ctx.globalAlpha = tool === 'highlighter' ? 0.38 : 1;
-      ctx.lineWidth = tool === 'highlighter' ? lineWidth * 4.2 : lineWidth;
+      ctx.lineWidth = lineWidth;
+      ctx.beginPath();
+      ctx.moveTo(lastPtRef.current.x, lastPtRef.current.y);
       ctx.lineTo(pt.x, pt.y);
       ctx.stroke();
       ctx.restore();
+      lastPtRef.current = pt;
+    } else if (tool === 'highlighter') {
+      strokePtsRef.current.push(pt);
+      renderHighlighterStroke(ctx, strokePtsRef.current);
     } else if (tool === 'rect' && snapshotRef.current) {
       ctx.putImageData(snapshotRef.current, 0, 0);
       ctx.save();
@@ -169,17 +227,18 @@ export function ImageAnnotatorModal({
       );
       ctx.restore();
     } else if (tool === 'crop' && snapshotRef.current) {
-      const rx = Math.min(startPtRef.current.x, pt.x);
-      const ry = Math.min(startPtRef.current.y, pt.y);
-      const rw = Math.abs(pt.x - startPtRef.current.x);
-      const rh = Math.abs(pt.y - startPtRef.current.y);
+      const rx = Math.max(0, Math.min(startPtRef.current.x, pt.x));
+      const ry = Math.max(0, Math.min(startPtRef.current.y, pt.y));
+      const rw = Math.min(canvas.width - rx, Math.abs(pt.x - startPtRef.current.x));
+      const rh = Math.min(canvas.height - ry, Math.abs(pt.y - startPtRef.current.y));
       setCropRect({ x: rx, y: ry, w: rw, h: rh });
       ctx.putImageData(snapshotRef.current, 0, 0);
       ctx.save();
       ctx.fillStyle = 'rgba(26, 28, 25, 0.38)';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.clearRect(rx, ry, rw, rh);
-      ctx.putImageData(snapshotRef.current, 0, 0, rx, ry, Math.max(1, rw), Math.max(1, rh));
+      if (rw >= 1 && rh >= 1) {
+        ctx.putImageData(snapshotRef.current, 0, 0, rx, ry, rw, rh);
+      }
       ctx.strokeStyle = '#E2FA96';
       ctx.lineWidth = 3;
       ctx.strokeRect(rx, ry, rw, rh);
@@ -190,6 +249,7 @@ export function ImageAnnotatorModal({
   const handlePointerUp = () => {
     if (!drawingRef.current) return;
     drawingRef.current = false;
+    strokePtsRef.current = [];
     if (tool !== 'crop') {
       pushSnapshot();
     }
@@ -223,7 +283,7 @@ export function ImageAnnotatorModal({
       out.width,
       out.height,
     );
-    const croppedUrl = out.toDataURL('image/jpeg', 0.9);
+    const croppedUrl = out.toDataURL('image/jpeg', 0.82);
     setCropRect(null);
     setTool('pen');
     drawDataUrlToCanvas(croppedUrl, false);
@@ -241,6 +301,8 @@ export function ImageAnnotatorModal({
   const handleRotate = () => {
     const canvas = canvasRef.current;
     if (!canvas || !baseImage) return;
+    // Kırpma overlay'ini döndürmeden önce temizle ki fotoğrafa yapışmasın
+    restoreCleanBeforeOverlay();
     const out = document.createElement('canvas');
     out.width = canvas.height;
     out.height = canvas.width;
@@ -249,7 +311,7 @@ export function ImageAnnotatorModal({
     ctx.translate(out.width / 2, out.height / 2);
     ctx.rotate(Math.PI / 2);
     ctx.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
-    const rotated = out.toDataURL('image/jpeg', 0.9);
+    const rotated = out.toDataURL('image/jpeg', 0.82);
     setCropRect(null);
     drawDataUrlToCanvas(rotated, false);
     setHistory((prev) => [...prev.slice(-14), rotated]);
@@ -264,12 +326,8 @@ export function ImageAnnotatorModal({
   const handleSend = () => {
     const canvas = canvasRef.current;
     if (!canvas || !baseImage) return;
-    // Aktif kırpma önizlemesi varsa temiz halini kullan
-    if (tool === 'crop' && snapshotRef.current) {
-      const ctx = canvas.getContext('2d');
-      ctx?.putImageData(snapshotRef.current, 0, 0);
-    }
-    const finalUrl = canvas.toDataURL('image/jpeg', 0.85);
+    restoreCleanBeforeOverlay();
+    const finalUrl = canvas.toDataURL('image/jpeg', 0.78);
     onConfirm(finalUrl, note.trim());
     setBaseImage(null);
     setNote('');
@@ -279,7 +337,7 @@ export function ImageAnnotatorModal({
   };
 
   const handleClose = () => {
-    setCropRect(null);
+    restoreCleanBeforeOverlay();
     onClose();
   };
 
@@ -291,12 +349,12 @@ export function ImageAnnotatorModal({
         e.preventDefault();
         handleClose();
       }}
-      className="m-auto w-[calc(100%-1.5rem)] max-w-[410px] border-2 border-[#1A1C19] bg-[#FAFBF8] p-0 text-[#1A1C19] shadow-[5px_5px_0px_#1A1C19] open:flex open:flex-col max-h-[92vh]"
+      className="m-auto w-[calc(100%-1.5rem)] max-w-[410px] border-2 border-[#1A1C19] bg-[#FAFBF8] p-0 text-[#1A1C19] shadow-[5px_5px_0px_#1A1C19] open:flex open:flex-col max-h-[92dvh]"
     >
       <div className="flex items-center justify-between border-b-2 border-[#1A1C19] bg-[#E2FA96] px-3 py-2.5">
-        <h1 id="annotator-title" className="font-pixel text-lg font-bold tracking-wide">
-          FOTOĞRAF & ÇİZİM
-        </h1>
+        <h2 id="annotator-title" className="font-pixel text-lg font-bold tracking-wide">
+          FOTOĞRAF &amp; ÇİZİM
+        </h2>
         <button
           type="button"
           onClick={handleClose}
@@ -337,7 +395,6 @@ export function ImageAnnotatorModal({
           </div>
         ) : (
           <>
-            {/* Araç çubuğu */}
             <div className="flex flex-wrap items-center gap-1.5">
               {(
                 [
@@ -351,10 +408,8 @@ export function ImageAnnotatorModal({
                   key={id}
                   type="button"
                   onClick={() => {
-                    if (tool === 'crop' && id !== 'crop' && snapshotRef.current) {
-                      const ctx = canvasRef.current?.getContext('2d');
-                      ctx?.putImageData(snapshotRef.current, 0, 0);
-                      setCropRect(null);
+                    if (tool === 'crop' && id !== 'crop') {
+                      restoreCleanBeforeOverlay();
                     }
                     setTool(id);
                   }}
@@ -396,7 +451,6 @@ export function ImageAnnotatorModal({
               </button>
             </div>
 
-            {/* Renk ve kalınlık */}
             <div className="flex items-center justify-between gap-2 border-2 border-[#1A1C19] bg-white px-2.5 py-1.5">
               <div className="flex items-center gap-1.5">
                 {COLORS.map((c) => (
@@ -425,15 +479,15 @@ export function ImageAnnotatorModal({
               </label>
             </div>
 
-            {/* Canvas alanı */}
-            <div className="relative border-2 border-[#1A1C19] bg-[#F0F0EC]">
+            {/* Canvas: doğal en-boy oranında, sıfır letterbox kayması */}
+            <div className="relative flex items-center justify-center border-2 border-[#1A1C19] bg-[#F0F0EC] p-1">
               <canvas
                 ref={canvasRef}
                 onPointerDown={handlePointerDown}
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
                 onPointerCancel={handlePointerUp}
-                className="block max-h-[300px] w-full cursor-crosshair touch-none object-contain"
+                className="block max-h-[300px] max-w-full w-auto h-auto cursor-crosshair touch-none"
               />
               {tool === 'crop' && cropRect && cropRect.w >= 20 && cropRect.h >= 20 && (
                 <button

@@ -29,6 +29,9 @@ export interface StudyResource {
   category: ResourceCategory;
   status: ResourceStatus;
   note?: string;
+  solvedCount?: number;
+  totalCount?: number;
+  progressPct?: number; // 0..100
 }
 
 export interface RoutineBlock {
@@ -87,6 +90,9 @@ export interface ChatMessage {
   timestamp: string; // ISO string
   dateKey: string; // YYYY-MM-DD
   timeLabel: string; // HH:MM
+  /** IndexedDB görsel anahtarı (localStorage kotasını doldurmamak için) */
+  imageId?: string;
+  /** Eski kayıtlarla uyumluluk veya geçici bellek içi önizleme */
   imageDataUrl?: string;
   starred?: boolean;
   toolBadges?: string[];

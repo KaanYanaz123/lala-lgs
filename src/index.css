@@ -106,6 +106,10 @@ dialog::backdrop {
   background-size: 16px 16px;
 }
 
+.safe-pb {
+  padding-bottom: max(0.625rem, env(safe-area-inset-bottom));
+}
+
 /* Hide scrollbars cleanly where appropriate */
 .no-scrollbar::-webkit-scrollbar {
   display: none;
@@ -140,4 +144,12 @@ dialog::backdrop {
 
 .voice-bar {
   animation: voiceBar 0.7s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-lala-float,
+  .animate-bubble-pop,
+  .voice-bar {
+    animation: none !important;
+  }
 }

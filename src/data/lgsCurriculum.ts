@@ -1,7 +1,10 @@
 import type {
   AppState,
   LgsSubject,
+  PlanTask,
   ResourceCategory,
+  RoutineBlock,
+  StudyResource,
   SubjectScore,
 } from '../types/lala';
 
@@ -134,9 +137,32 @@ export function toLocalISODate(date: Date = new Date()): string {
   return `${y}-${m}-${d}`;
 }
 
+export function isValidISODate(val: string): boolean {
+  return /^\d{4}-\d{2}-\d{2}$/.test(val);
+}
+
+export function isValidHHMM(val: string): boolean {
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(val);
+}
+
+export function normalizeHHMM(val: string, fallback = '19:45'): string {
+  const cleaned = val.trim().replace('.', ':');
+  const match = cleaned.match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return fallback;
+  const h = Math.min(23, Math.max(0, Number(match[1])));
+  const m = Math.min(59, Math.max(0, Number(match[2])));
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
 export function parseISODateLocal(iso: string): Date {
   const [y, m, d] = iso.split('-').map(Number);
-  return new Date(y, (m || 1) - 1, d || 1);
+  return new Date(y || 2026, (m || 1) - 1, d || 1);
+}
+
+export function formatDateTR(iso: string): string {
+  if (!isValidISODate(iso)) return iso;
+  const [y, m, d] = iso.split('-');
+  return `${d}.${m}.${y}`;
 }
 
 export function addDaysISO(iso: string, delta: number): string {
@@ -158,6 +184,18 @@ export function getDayOfWeekMon1(iso: string): number {
   return jsDay === 0 ? 7 : jsDay; // 1=Pzt..7=Paz
 }
 
+export function toMinutesHHMM(hhmm: string): number {
+  const [h, m] = normalizeHHMM(hhmm, '00:00').split(':').map(Number);
+  return h * 60 + m;
+}
+
+export function fromMinutesHHMM(mins: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 55, Math.round(mins)));
+  const h = Math.floor(clamped / 60);
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
 export function getNextLgsExamDate(from: Date = new Date()): string {
   const year = from.getFullYear();
   const candidate = new Date(year, 5, 7); // Haziran başı
@@ -170,8 +208,31 @@ export function getNextLgsExamDate(from: Date = new Date()): string {
 export function daysUntil(targetIso: string, from: Date = new Date()): number {
   const today = parseISODateLocal(toLocalISODate(from));
   const target = parseISODateLocal(targetIso);
-  const diff = Math.ceil((target.getTime() - today.getTime()) / 86400_000);
+  // Math.round avoids DST off-by-one drift
+  const diff = Math.round((target.getTime() - today.getTime()) / 86400_000);
   return Math.max(0, diff);
+}
+
+/** dailyActivity haritasından güncel ardışık gün serisini türetir */
+export function calculateStreakDays(
+  dailyActivity: Record<string, number>,
+  todayIso: string = toLocalISODate(),
+): number {
+  let streak = 0;
+  let cursor = todayIso;
+  // Bugün henüz tamamlanan yoksa dünden geriye say (seri gün bitmeden kopmasın)
+  if ((dailyActivity[cursor] ?? 0) <= 0) {
+    cursor = addDaysISO(todayIso, -1);
+  }
+  for (let i = 0; i < 365; i++) {
+    if ((dailyActivity[cursor] ?? 0) > 0) {
+      streak += 1;
+      cursor = addDaysISO(cursor, -1);
+    } else {
+      break;
+    }
+  }
+  return streak;
 }
 
 /** LGS 3 yanlış 1 doğruyu götürür kuralı */
@@ -208,6 +269,230 @@ export function calcEstimatedLgsScore(scores: SubjectScore[]): number {
   return Math.round(Math.min(500, Math.max(100, raw)) * 10) / 10;
 }
 
+/** Ders için aktif kaynak + MEB kitabı notu önerir */
+export function suggestSourceNoteFromResources(
+  resources: StudyResource[],
+  subject: LgsSubject,
+): string {
+  const list = resources.filter((r) => r.subject === subject);
+  const primary =
+    list.find((r) => r.category === 'ana_kaynak' && r.status === 'aktif') ??
+    list.find((r) => r.category === 'yedek_kaynak' && r.status === 'aktif') ??
+    list.find((r) => r.category === 'yedek_kaynak' && r.status === 'yedekte');
+  const meb = list.find(
+    (r) =>
+      (r.category === 'meb_calisma' || r.category === 'meb_ornek') && r.status === 'aktif',
+  );
+  const parts: string[] = [];
+  if (primary) parts.push(primary.name.toLocaleLowerCase('tr-TR'));
+  if (meb) {
+    parts.push(
+      meb.category === 'meb_ornek' ? 'meb örnek sorular' : 'meb çalışma kitabı',
+    );
+  }
+  if (parts.length === 0) return 'ana kaynak + meb çalışma kitabı karışık';
+  return parts.join(' + ');
+}
+
+/** Verilen gün için okul/kurs ve mevcut görevlerle çakışmayan en uygun saati bulur */
+export function findNextFreeSlot(params: {
+  date: string;
+  routine: RoutineBlock[];
+  existingTasks: PlanTask[];
+  durationMin: number;
+  preferredTime?: string;
+}): string | null {
+  const { date, routine, existingTasks, durationMin, preferredTime } = params;
+  const dow = getDayOfWeekMon1(date);
+  const busy: Array<{ start: number; end: number }> = [];
+
+  for (const r of routine) {
+    if (!r.days.includes(dow)) continue;
+    const s = toMinutesHHMM(r.startTime);
+    const e = toMinutesHHMM(r.endTime);
+    if (e > s) busy.push({ start: s - 5, end: e + 10 }); // 10 dk geçiş payı
+  }
+  for (const t of existingTasks) {
+    if (t.date !== date) continue;
+    const s = toMinutesHHMM(t.time);
+    const e = s + (t.durationMin ?? 35) + 10;
+    busy.push({ start: s, end: e });
+  }
+
+  const isFree = (start: number) => {
+    const end = start + durationMin;
+    if (start < 6 * 60 + 30 || end > 23 * 60) return false;
+    return !busy.some((b) => start < b.end && end > b.start);
+  };
+
+  if (preferredTime && isValidHHMM(preferredTime)) {
+    const pref = toMinutesHHMM(preferredTime);
+    if (isFree(pref)) return preferredTime;
+  }
+
+  // Öncelikli LGS çalışma pencereleri: akşam 19:30..22:15, öğleden sonra 15:30..19:15, sabah 07:00..08:15, hafta sonu gündüz 10:00..15:30
+  const candidateStarts = [
+    19 * 60 + 30,
+    19 * 60 + 45,
+    20 * 60 + 15,
+    20 * 60 + 45,
+    21 * 60 + 15,
+    21 * 60 + 30,
+    15 * 60 + 30,
+    16 * 60 + 15,
+    17 * 60 + 0,
+    17 * 60 + 45,
+    18 * 60 + 30,
+    7 * 60 + 0,
+    7 * 60 + 30,
+    10 * 60 + 0,
+    11 * 60 + 0,
+    13 * 60 + 30,
+    14 * 60 + 30,
+    22 * 60 + 0,
+  ];
+  for (const cand of candidateStarts) {
+    if (isFree(cand)) return fromMinutesHHMM(cand);
+  }
+  // 15 dakikalık tarama
+  for (let m = 7 * 60; m <= 22 * 60 + 15; m += 15) {
+    if (isFree(m)) return fromMinutesHHMM(m);
+  }
+  return null;
+}
+
+/** Akıllı yerel LGS program üretici (API anahtarı yokken veya fallback olarak çakışmasız plan üretir) */
+export function generateSmartLocalPlan(params: {
+  state: AppState;
+  scope: 'today' | 'tomorrow' | 'week';
+  startDate: string;
+  focusSubject?: LgsSubject | 'all';
+}): Array<Omit<PlanTask, 'id' | 'completed'>> {
+  const { state, scope, startDate, focusSubject = 'all' } = params;
+  const dayCount = scope === 'week' ? 7 : 1;
+  const baseDate = scope === 'tomorrow' ? addDaysISO(startDate, 1) : startDate;
+
+  // Zayıf konuları topla
+  const weakQueue: Array<{ subject: LgsSubject; topic: string }> = [];
+  for (const exam of [...state.mockExams].reverse()) {
+    for (const wt of exam.weakTopics) {
+      const [subRaw, ...rest] = wt.split(':');
+      const sub = LGS_SUBJECTS.find((s) =>
+        s.toLocaleLowerCase('tr-TR').includes((subRaw || '').trim().toLocaleLowerCase('tr-TR')),
+      );
+      if (sub && rest.length > 0) {
+        weakQueue.push({ subject: sub, topic: rest.join(':').trim() });
+      }
+    }
+  }
+
+  const rotation: Array<{ subject: LgsSubject; topic: string; dur: number; pref: string }> = [
+    { subject: 'Türkçe', topic: 'Paragraf + Sözel Mantık (20 soru)', dur: 25, pref: '07:00' },
+    { subject: 'Matematik', topic: 'Yeni Nesil Soru Çözümü (35 soru)', dur: 45, pref: '19:45' },
+    { subject: 'Fen Bilimleri', topic: 'Konu Tekrarı + 35 Soru', dur: 40, pref: '20:45' },
+    { subject: 'T.C. İnkılap', topic: 'Ünite Özeti + 20 Soru', dur: 25, pref: '21:30' },
+    { subject: 'İngilizce', topic: 'Kelime + 2 Test (20 soru)', dur: 25, pref: '21:30' },
+    { subject: 'Din Kültürü', topic: 'Kavram Tekrarı + 20 Soru', dur: 25, pref: '21:30' },
+  ];
+
+  const created: Array<Omit<PlanTask, 'id' | 'completed'>> = [];
+  const simulatedTasks: PlanTask[] = [...state.tasks];
+
+  for (let d = 0; d < dayCount; d++) {
+    const date = addDaysISO(baseDate, d);
+    const dow = getDayOfWeekMon1(date);
+    const isWeekend = dow === 6 || dow === 7;
+    const perDayTarget = isWeekend ? 4 : 3;
+
+    const picks: Array<{ subject: LgsSubject; title: string; dur: number; pref: string }> = [];
+
+    const existingOnDay = simulatedTasks.filter((t) => t.date === date);
+    const hasParagrafToday = existingOnDay.some((t) =>
+      t.title.toLocaleLowerCase('tr-TR').includes('paragraf'),
+    );
+
+    // 1. Sabah paragraf (o gün zaten paragraf görevi yoksa)
+    if (!hasParagrafToday && (focusSubject === 'all' || focusSubject === 'Türkçe')) {
+      picks.push({
+        subject: 'Türkçe',
+        title: 'SABAH PARAGRAF RUTİNİ (20 SORU)',
+        dur: 25,
+        pref: isWeekend ? '10:00' : '07:00',
+      });
+    }
+
+    // 2. Zayıf konu veya odak dersi
+    if (focusSubject !== 'all') {
+      const topics = LGS_CURRICULUM[focusSubject];
+      const topic = topics[d % topics.length];
+      picks.push({
+        subject: focusSubject,
+        title: `${topic} + 35 SORU`.toLocaleUpperCase('tr-TR'),
+        dur: 45,
+        pref: '19:45',
+      });
+    } else if (weakQueue.length > 0) {
+      const w = weakQueue[d % weakQueue.length];
+      picks.push({
+        subject: w.subject,
+        title: `EKSİK KONU: ${w.topic} + 30 SORU`.toLocaleUpperCase('tr-TR'),
+        dur: 45,
+        pref: isWeekend ? '11:00' : '19:45',
+      });
+    } else {
+      const mTopic = LGS_CURRICULUM.Matematik[d % LGS_CURRICULUM.Matematik.length];
+      picks.push({
+        subject: 'Matematik',
+        title: `${mTopic} + 35 SORU`.toLocaleUpperCase('tr-TR'),
+        dur: 45,
+        pref: '19:45',
+      });
+    }
+
+    // 3. Fen veya ara dersler
+    const extraSubjects: LgsSubject[] =
+      d % 2 === 0
+        ? ['Fen Bilimleri', 'T.C. İnkılap', 'İngilizce']
+        : ['Matematik', 'Fen Bilimleri', 'Din Kültürü'];
+
+    for (const sub of extraSubjects) {
+      if (picks.length >= perDayTarget) break;
+      if (picks.some((p) => p.subject === sub)) continue;
+      const item = rotation.find((r) => r.subject === sub);
+      const currTopic = LGS_CURRICULUM[sub][(d + 2) % LGS_CURRICULUM[sub].length];
+      picks.push({
+        subject: sub,
+        title: `${currTopic} (${item?.topic ?? '30 soru'})`.toLocaleUpperCase('tr-TR'),
+        dur: item?.dur ?? 35,
+        pref: item?.pref ?? '20:45',
+      });
+    }
+
+    for (const p of picks) {
+      const slot = findNextFreeSlot({
+        date,
+        routine: state.profile.routine,
+        existingTasks: simulatedTasks,
+        durationMin: p.dur,
+        preferredTime: p.pref,
+      });
+      if (!slot) continue;
+      const newTask: Omit<PlanTask, 'id' | 'completed'> = {
+        date,
+        time: slot,
+        title: p.title,
+        subject: p.subject,
+        sourceNote: suggestSourceNoteFromResources(state.resources, p.subject),
+        durationMin: p.dur,
+      };
+      created.push(newTask);
+      simulatedTasks.push({ ...newTask, id: `sim-${d}-${slot}`, completed: false });
+    }
+  }
+
+  return created;
+}
+
 /** Deterministik tohumlu rastgele sayı üreticisi */
 function mulberry32(seed: number): () => number {
   let a = seed;
@@ -235,7 +520,6 @@ export function generatePixelArtwork(seedInput: string, subject: LgsSubject): st
   const soft = '#D6DEC8';
   const darkSoft = '#8A8F86';
 
-  // Hafif çerçeve köşeleri
   grid[1][1] = soft;
   grid[1][14] = soft;
   grid[14][1] = soft;
@@ -247,7 +531,6 @@ export function generatePixelArtwork(seedInput: string, subject: LgsSubject): st
     grid[y][15 - x] = color;
   };
 
-  // Ders bazlı şablon + prosedürel detay
   if (subject === 'Matematik') {
     for (let y = 3; y <= 12; y++) {
       for (let x = 3; x <= 7; x++) {
@@ -261,7 +544,6 @@ export function generatePixelArtwork(seedInput: string, subject: LgsSubject): st
     setSym(6, 9, ink);
     setSym(5, 10, ink);
   } else if (subject === 'Fen Bilimleri') {
-    // Beher / şişe silueti
     for (let x = 6; x <= 7; x++) setSym(x, 2, ink);
     for (let y = 3; y <= 6; y++) {
       setSym(6, y, ink);
@@ -277,7 +559,6 @@ export function generatePixelArtwork(seedInput: string, subject: LgsSubject): st
     if (rand() > 0.3) setSym(7, 1, lime);
     setSym(5, 1, darkSoft);
   } else if (subject === 'Türkçe') {
-    // Açık kitap motifi
     for (let x = 2; x <= 7; x++) {
       setSym(x, 4, ink);
       setSym(x, 11, ink);
@@ -295,7 +576,6 @@ export function generatePixelArtwork(seedInput: string, subject: LgsSubject): st
     setSym(6, 12, ink);
     setSym(7, 12, ink);
   } else {
-    // Genel simetrik 8-bit piksel rozet / totem
     for (let y = 3; y <= 12; y++) {
       for (let x = 3; x <= 7; x++) {
         const dist = Math.hypot(x - 7.5, y - 7.5);
@@ -307,7 +587,6 @@ export function generatePixelArtwork(seedInput: string, subject: LgsSubject): st
     }
   }
 
-  // Üstüne küçük piksel yıldızlar
   for (let i = 0; i < 4; i++) {
     const sx = 2 + Math.floor(rand() * 5);
     const sy = 1 + Math.floor(rand() * 3);
@@ -322,26 +601,35 @@ function buildDemoActivity(todayIso: string): Record<string, number> {
   const rand = mulberry32(20261225);
   for (let i = 83; i >= 0; i--) {
     const d = addDaysISO(todayIso, -i);
-    if (i === 0) {
-      activity[d] = 1;
+    // Son 6 gün kesintisiz seri (ısı haritasıyla %100 tutarlı)
+    if (i <= 5) {
+      activity[d] = i === 0 ? 1 : (i % 3) + 1;
+      continue;
+    }
+    if (i === 6) {
+      activity[d] = 0;
       continue;
     }
     const r = rand();
-    if (r < 0.16) activity[d] = 0;
-    else if (r < 0.4) activity[d] = 1;
-    else if (r < 0.68) activity[d] = 2;
+    if (r < 0.18) activity[d] = 0;
+    else if (r < 0.42) activity[d] = 1;
+    else if (r < 0.7) activity[d] = 2;
     else if (r < 0.88) activity[d] = 3;
     else activity[d] = 4;
   }
   return activity;
 }
 
-export function createDemoState(now: Date = new Date()): AppState {
+export function createDemoState(
+  now: Date = new Date(),
+  options: { onboarded?: boolean } = {},
+): AppState {
   const today = toLocalISODate(now);
   const yesterday = addDaysISO(today, -1);
   const tomorrow = addDaysISO(today, 1);
   const tenDaysAgo = addDaysISO(today, -10);
   const twentyFourDaysAgo = addDaysISO(today, -24);
+  const dailyActivity = buildDemoActivity(today);
 
   return {
     profile: {
@@ -349,7 +637,7 @@ export function createDemoState(now: Date = new Date()): AppState {
       targetSchool: 'İstanbul Erkek Lisesi',
       targetScore: 475,
       examDate: getNextLgsExamDate(now),
-      onboarded: true,
+      onboarded: options.onboarded ?? false,
       routine: [
         {
           id: 'rt-okul',
@@ -433,7 +721,7 @@ export function createDemoState(now: Date = new Date()): AppState {
         id: 't-yest-2',
         date: yesterday,
         time: '19:45',
-        title: 'OLASİLK + ÇARPANLAR PEKİŞTİRME',
+        title: 'OLASILIK + ÇARPANLAR PEKİŞTİRME',
         subject: 'Matematik',
         sourceNote: 'meb örnek sorular + dershane fasikülü',
         completed: true,
@@ -482,51 +770,51 @@ export function createDemoState(now: Date = new Date()): AppState {
     ],
     resources: [
       // Türkçe
-      { id: 'r-tr-1', subject: 'Türkçe', name: 'İntro Türkçe Soru Bankası', category: 'ana_kaynak', status: 'aktif' },
-      { id: 'r-tr-2', subject: 'Türkçe', name: 'Sinan Kuzucu Türkçe', category: 'yedek_kaynak', status: 'bitti', note: 'tamamı çözüldü' },
-      { id: 'r-tr-3', subject: 'Türkçe', name: 'Hız Yayınları Paragraf', category: 'yedek_kaynak', status: 'yedekte' },
+      { id: 'r-tr-1', subject: 'Türkçe', name: 'İntro Türkçe Soru Bankası', category: 'ana_kaynak', status: 'aktif', solvedCount: 24, totalCount: 60, progressPct: 40 },
+      { id: 'r-tr-2', subject: 'Türkçe', name: 'Sinan Kuzucu Türkçe', category: 'yedek_kaynak', status: 'bitti', note: 'tamamı çözüldü', solvedCount: 50, totalCount: 50, progressPct: 100 },
+      { id: 'r-tr-3', subject: 'Türkçe', name: 'Hız Yayınları Paragraf', category: 'yedek_kaynak', status: 'yedekte', solvedCount: 12, totalCount: 60, progressPct: 20 },
       { id: 'r-tr-4', subject: 'Türkçe', name: 'MEB 8. Sınıf Türkçe Ders Kitabı', category: 'meb_ders', status: 'aktif' },
       { id: 'r-tr-5', subject: 'Türkçe', name: 'MEB Türkçe Çalışma Kitabı', category: 'meb_calisma', status: 'aktif' },
       { id: 'r-tr-6', subject: 'Türkçe', name: 'MEB Türkçe Örnek Sorular', category: 'meb_ornek', status: 'aktif' },
-      { id: 'r-tr-7', subject: 'Türkçe', name: 'MUBA Dershane Fasikülü', category: 'fasikul', status: 'aktif' },
-      { id: 'r-tr-8', subject: 'Türkçe', name: 'Tonguç Branş Denemeleri', category: 'deneme_brans', status: 'aktif' },
+      { id: 'r-tr-7', subject: 'Türkçe', name: 'MUBA Dershane Fasikülü', category: 'fasikul', status: 'aktif', solvedCount: 10, totalCount: 24, progressPct: 42 },
+      { id: 'r-tr-8', subject: 'Türkçe', name: 'Tonguç Branş Denemeleri', category: 'deneme_brans', status: 'aktif', solvedCount: 4, totalCount: 15, progressPct: 27 },
       // Matematik
-      { id: 'r-ma-1', subject: 'Matematik', name: 'Fenomen Matematik A/B', category: 'ana_kaynak', status: 'aktif' },
-      { id: 'r-ma-2', subject: 'Matematik', name: 'Mozaik Yeni Nesil Matematik', category: 'yedek_kaynak', status: 'yedekte' },
-      { id: 'r-ma-3', subject: 'Matematik', name: 'Okyanus Master Matematik', category: 'yedek_kaynak', status: 'yedekte' },
+      { id: 'r-ma-1', subject: 'Matematik', name: 'Fenomen Matematik A/B', category: 'ana_kaynak', status: 'aktif', solvedCount: 38, totalCount: 80, progressPct: 48 },
+      { id: 'r-ma-2', subject: 'Matematik', name: 'Mozaik Yeni Nesil Matematik', category: 'yedek_kaynak', status: 'yedekte', solvedCount: 0, totalCount: 70, progressPct: 0 },
+      { id: 'r-ma-3', subject: 'Matematik', name: 'Okyanus Master Matematik', category: 'yedek_kaynak', status: 'yedekte', solvedCount: 0, totalCount: 65, progressPct: 0 },
       { id: 'r-ma-4', subject: 'Matematik', name: 'MEB 8. Sınıf Matematik Ders Kitabı', category: 'meb_ders', status: 'aktif' },
       { id: 'r-ma-5', subject: 'Matematik', name: 'MEB Matematik Çalışma Kitabı', category: 'meb_calisma', status: 'aktif' },
       { id: 'r-ma-6', subject: 'Matematik', name: 'MEB Matematik Örnek Sorular', category: 'meb_ornek', status: 'aktif' },
-      { id: 'r-ma-7', subject: 'Matematik', name: 'Dershane Haftalık Fasikülleri', category: 'fasikul', status: 'aktif' },
-      { id: 'r-ma-8', subject: 'Matematik', name: 'Sinan Kuzucu Branş Deneme', category: 'deneme_brans', status: 'aktif' },
+      { id: 'r-ma-7', subject: 'Matematik', name: 'Dershane Haftalık Fasikülleri', category: 'fasikul', status: 'aktif', solvedCount: 14, totalCount: 32, progressPct: 44 },
+      { id: 'r-ma-8', subject: 'Matematik', name: 'Sinan Kuzucu Branş Deneme', category: 'deneme_brans', status: 'aktif', solvedCount: 3, totalCount: 12, progressPct: 25 },
       // Fen Bilimleri
-      { id: 'r-fe-1', subject: 'Fen Bilimleri', name: 'Mozaik Fen Bilimleri', category: 'ana_kaynak', status: 'aktif' },
-      { id: 'r-fe-2', subject: 'Fen Bilimleri', name: 'Nartest Fen Soru Bankası', category: 'yedek_kaynak', status: 'yedekte' },
+      { id: 'r-fe-1', subject: 'Fen Bilimleri', name: 'Mozaik Fen Bilimleri', category: 'ana_kaynak', status: 'aktif', solvedCount: 30, totalCount: 60, progressPct: 50 },
+      { id: 'r-fe-2', subject: 'Fen Bilimleri', name: 'Nartest Fen Soru Bankası', category: 'yedek_kaynak', status: 'yedekte', solvedCount: 0, totalCount: 55, progressPct: 0 },
       { id: 'r-fe-3', subject: 'Fen Bilimleri', name: 'MEB Fen Ders Kitabı', category: 'meb_ders', status: 'aktif' },
       { id: 'r-fe-4', subject: 'Fen Bilimleri', name: 'MEB Fen Çalışma Kitabı', category: 'meb_calisma', status: 'aktif' },
       { id: 'r-fe-5', subject: 'Fen Bilimleri', name: 'MEB Fen Örnek Sorular', category: 'meb_ornek', status: 'aktif' },
-      { id: 'r-fe-6', subject: 'Fen Bilimleri', name: 'MUBA Fen Fasikül Seti', category: 'fasikul', status: 'aktif' },
+      { id: 'r-fe-6', subject: 'Fen Bilimleri', name: 'MUBA Fen Fasikül Seti', category: 'fasikul', status: 'aktif', solvedCount: 8, totalCount: 20, progressPct: 40 },
       // İnkılap
-      { id: 'r-in-1', subject: 'T.C. İnkılap', name: 'Tudem İnkılap Soru Bankası', category: 'ana_kaynak', status: 'aktif' },
-      { id: 'r-in-2', subject: 'T.C. İnkılap', name: 'Arı Yayıncılık İnkılap', category: 'yedek_kaynak', status: 'yedekte' },
+      { id: 'r-in-1', subject: 'T.C. İnkılap', name: 'Tudem İnkılap Soru Bankası', category: 'ana_kaynak', status: 'aktif', solvedCount: 18, totalCount: 40, progressPct: 45 },
+      { id: 'r-in-2', subject: 'T.C. İnkılap', name: 'Arı Yayıncılık İnkılap', category: 'yedek_kaynak', status: 'yedekte', solvedCount: 0, totalCount: 35, progressPct: 0 },
       { id: 'r-in-3', subject: 'T.C. İnkılap', name: 'MEB İnkılap Ders Kitabı', category: 'meb_ders', status: 'aktif' },
       { id: 'r-in-4', subject: 'T.C. İnkılap', name: 'MEB İnkılap Çalışma Kitabı', category: 'meb_calisma', status: 'aktif' },
       { id: 'r-in-5', subject: 'T.C. İnkılap', name: 'MEB İnkılap Örnek Sorular', category: 'meb_ornek', status: 'aktif' },
       // Din Kültürü
-      { id: 'r-di-1', subject: 'Din Kültürü', name: 'Hız Din Kültürü Soru Bankası', category: 'ana_kaynak', status: 'aktif' },
-      { id: 'r-di-2', subject: 'Din Kültürü', name: 'Koray Varol Din', category: 'yedek_kaynak', status: 'yedekte' },
+      { id: 'r-di-1', subject: 'Din Kültürü', name: 'Hız Din Kültürü Soru Bankası', category: 'ana_kaynak', status: 'aktif', solvedCount: 14, totalCount: 30, progressPct: 47 },
+      { id: 'r-di-2', subject: 'Din Kültürü', name: 'Koray Varol Din', category: 'yedek_kaynak', status: 'yedekte', solvedCount: 0, totalCount: 30, progressPct: 0 },
       { id: 'r-di-3', subject: 'Din Kültürü', name: 'MEB Din Ders Kitabı', category: 'meb_ders', status: 'aktif' },
       { id: 'r-di-4', subject: 'Din Kültürü', name: 'MEB Din Çalışma Kitabı', category: 'meb_calisma', status: 'yedekte' },
       { id: 'r-di-5', subject: 'Din Kültürü', name: 'MEB Din Örnek Sorular', category: 'meb_ornek', status: 'aktif' },
       // İngilizce
-      { id: 'r-en-1', subject: 'İngilizce', name: 'More & More Practice Book', category: 'ana_kaynak', status: 'aktif' },
-      { id: 'r-en-2', subject: 'İngilizce', name: 'Team ELT Vocabulary Pack', category: 'yedek_kaynak', status: 'yedekte' },
+      { id: 'r-en-1', subject: 'İngilizce', name: 'More & More Practice Book', category: 'ana_kaynak', status: 'aktif', solvedCount: 20, totalCount: 40, progressPct: 50 },
+      { id: 'r-en-2', subject: 'İngilizce', name: 'Team ELT Vocabulary Pack', category: 'yedek_kaynak', status: 'yedekte', solvedCount: 0, totalCount: 30, progressPct: 0 },
       { id: 'r-en-3', subject: 'İngilizce', name: 'MEB İngilizce Ders Kitabı', category: 'meb_ders', status: 'aktif' },
       { id: 'r-en-4', subject: 'İngilizce', name: 'MEB İngilizce Çalışma Kitabı', category: 'meb_calisma', status: 'aktif' },
       { id: 'r-en-5', subject: 'İngilizce', name: 'MEB İngilizce Örnek Sorular', category: 'meb_ornek', status: 'aktif' },
       // Genel deneme
-      { id: 'r-ge-1', subject: 'Genel', name: 'Özdebir LGS Türkiye Geneli Serisi', category: 'deneme_genel', status: 'aktif' },
-      { id: 'r-ge-2', subject: 'Genel', name: 'Sinan Kuzucu 5’li Karma Deneme', category: 'deneme_genel', status: 'yedekte' },
+      { id: 'r-ge-1', subject: 'Genel', name: 'Özdebir LGS Türkiye Geneli Serisi', category: 'deneme_genel', status: 'aktif', solvedCount: 2, totalCount: 6, progressPct: 33 },
+      { id: 'r-ge-2', subject: 'Genel', name: 'Sinan Kuzucu 5’li Karma Deneme', category: 'deneme_genel', status: 'yedekte', solvedCount: 0, totalCount: 5, progressPct: 0 },
     ],
     mockExams: [
       {
@@ -562,6 +850,7 @@ export function createDemoState(now: Date = new Date()): AppState {
         ],
         weakTopics: [
           'Matematik: Basit Olayların Olma Olasılığı',
+          'Matematik: Kareköklü İfadeler',
           'Türkçe: Fiilde Çatı',
         ],
         notes: 'fen ve inkılap temiz geçti.',
@@ -614,10 +903,10 @@ export function createDemoState(now: Date = new Date()): AppState {
     firstSteps: [
       {
         id: 'fs-1',
-        title: '2 deneme sonucunu ekle',
+        title: 'Yeni deneme sonucunu ekle',
         description: "Sonucunu Lala'ya yaz ya da fotoğrafını at, birlikte ekleyelim.",
         completed: false,
-        targetRoute: 'adventure',
+        targetRoute: 'chat',
       },
       {
         id: 'fs-2',
@@ -627,7 +916,7 @@ export function createDemoState(now: Date = new Date()): AppState {
         targetRoute: 'settings',
       },
     ],
-    dailyActivity: buildDemoActivity(today),
-    streakDays: 6,
+    dailyActivity,
+    streakDays: calculateStreakDays(dailyActivity, today),
   };
 }
