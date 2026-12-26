@@ -39,7 +39,6 @@ import type {
   PixelArtEntry,
   PlanTask,
   RepeatRule,
-  ResourceCategory,
   ResourceStatus,
   RoutineBlock,
   StudentProfile,
@@ -599,28 +598,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
               : 0;
       const created: StudyResource = { ...input, progressPct, id: makeId('r') };
       commitState((prev) => {
-        let updated = prev.resources;
-        if (
-          created.category === 'ana_kaynak' &&
-          created.status === 'aktif' &&
-          created.subject !== 'Genel'
-        ) {
-          updated = updated.map((r) =>
-            r.subject === created.subject &&
-            r.category === 'ana_kaynak' &&
-            r.status === 'aktif'
-              ? {
-                  ...r,
-                  category: 'yedek_kaynak' as ResourceCategory,
-                  status: 'yedekte' as ResourceStatus,
-                }
-              : r,
-          );
-        }
         const nextSteps = prev.firstSteps.map((fs) =>
           fs.id === 'fs-2' ? { ...fs, completed: true } : fs,
         );
-        return { ...prev, resources: [...updated, created], firstSteps: nextSteps };
+        return { ...prev, resources: [...prev.resources, created], firstSteps: nextSteps };
       });
       return created;
     },
@@ -667,43 +648,36 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
         let nextResources = prev.resources.map((r) => (r.id === id ? mergedTarget : r));
 
-        // Tek aktif ana kaynak kuralı
-        if (
-          mergedTarget.subject !== 'Genel' &&
-          mergedTarget.category === 'ana_kaynak' &&
-          mergedTarget.status === 'aktif'
-        ) {
-          nextResources = nextResources.map((r) =>
-            r.id !== id &&
-            r.subject === mergedTarget.subject &&
-            r.category === 'ana_kaynak' &&
-            r.status === 'aktif'
-              ? { ...r, category: 'yedek_kaynak', status: 'yedekte' }
-              : r,
-          );
-        }
-
-        // Ana kaynak bitti veya %100 olduysa ilk yedek kaynağı otomatik Ana Kaynak yap
+        // Derste başka aktif ana kaynak kalmadıysa ilk yedek kaynağı otomatik Ana Kaynak yap
         if (
           target.subject !== 'Genel' &&
           target.category === 'ana_kaynak' &&
           target.status !== 'bitti' &&
           mergedTarget.status === 'bitti'
         ) {
-          const nextBackup = nextResources.find(
+          const hasOtherActivePrimary = nextResources.some(
             (r) =>
               r.id !== id &&
               r.subject === target.subject &&
-              r.category === 'yedek_kaynak' &&
-              r.status !== 'bitti',
+              r.category === 'ana_kaynak' &&
+              r.status === 'aktif',
           );
-          if (nextBackup) {
-            promotedName = nextBackup.name;
-            nextResources = nextResources.map((r) =>
-              r.id === nextBackup.id
-                ? { ...r, category: 'ana_kaynak', status: 'aktif' }
-                : r,
+          if (!hasOtherActivePrimary) {
+            const nextBackup = nextResources.find(
+              (r) =>
+                r.id !== id &&
+                r.subject === target.subject &&
+                r.category === 'yedek_kaynak' &&
+                r.status !== 'bitti',
             );
+            if (nextBackup) {
+              promotedName = nextBackup.name;
+              nextResources = nextResources.map((r) =>
+                r.id === nextBackup.id
+                  ? { ...r, category: 'ana_kaynak', status: 'aktif' }
+                  : r,
+              );
+            }
           }
         }
 
@@ -735,19 +709,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (!target || target.subject === 'Genel') return prev;
         return {
           ...prev,
-          resources: prev.resources.map((r) => {
-            if (r.id === id) {
-              return { ...r, category: 'ana_kaynak', status: 'aktif' };
-            }
-            if (
-              r.subject === target.subject &&
-              r.category === 'ana_kaynak' &&
-              r.status === 'aktif'
-            ) {
-              return { ...r, category: 'yedek_kaynak', status: 'yedekte' };
-            }
-            return r;
-          }),
+          resources: prev.resources.map((r) =>
+            r.id === id
+              ? { ...r, category: 'ana_kaynak', status: 'aktif' }
+              : r,
+          ),
         };
       });
     },

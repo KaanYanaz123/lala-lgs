@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  ArrowDownCircle,
   ArrowLeft,
   ArrowUpCircle,
   BookOpen,
@@ -672,6 +673,19 @@ export function SettingsView({ onNavigate, onOpenWizard }: SettingsViewProps) {
             </div>
           )}
 
+          {/* Çoklu ana kaynak sayacı */}
+          {selectedSubject !== 'Genel' && (() => {
+            const primaryCount = subjectResources.filter(
+              (r) => r.category === 'ana_kaynak' && r.status !== 'bitti',
+            ).length;
+            return (
+              <div className="flex items-center justify-between border-2 border-[#1A1C19] bg-[#E2FA96]/50 px-2.5 py-1.5 text-[10px] font-bold">
+                <span>ANA KAYNAK: {primaryCount} KİTAP SEÇİLİ</span>
+                <span className="text-[9px] text-[#4B5246]">birden fazla seçebilirsin</span>
+              </div>
+            );
+          })()}
+
           {/* Kaynak listesi + Çözülen/Toplam Test ve % İlerleme */}
           <div className="space-y-2">
             {subjectResources
@@ -680,6 +694,11 @@ export function SettingsView({ onNavigate, onOpenWizard }: SettingsViewProps) {
                   selectedSubject === 'Genel' ||
                   !['meb_ders', 'meb_calisma', 'meb_ornek'].includes(r.category),
               )
+              .sort((a, b) => {
+                const rank = (r: typeof a) =>
+                  r.status === 'bitti' ? 3 : r.category === 'ana_kaynak' ? 0 : r.status === 'aktif' ? 1 : 2;
+                return rank(a) - rank(b);
+              })
               .map((res) => {
                 const pct = res.progressPct ?? (res.status === 'bitti' ? 100 : 0);
                 return (
@@ -808,12 +827,30 @@ export function SettingsView({ onNavigate, onOpenWizard }: SettingsViewProps) {
                             type="button"
                             onClick={() => {
                               app.promoteBackupToPrimary(res.id);
-                              showNotice(`${res.name} ana kaynak yapıldı!`);
+                              showNotice(`${res.name} ana kaynaklara eklendi!`);
                             }}
                             className="ml-auto flex items-center gap-0.5 border border-[#1A1C19] bg-[#E2FA96] px-1.5 py-0.5 text-[9px] font-bold text-[#1A1C19]"
                           >
                             <ArrowUpCircle className="h-3 w-3" />
-                            ANA YAP
+                            ANA EKLE
+                          </button>
+                        )}
+                      {selectedSubject !== 'Genel' &&
+                        res.category === 'ana_kaynak' &&
+                        res.status !== 'bitti' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              app.updateResource(res.id, {
+                                category: 'yedek_kaynak',
+                                status: 'yedekte',
+                              });
+                              showNotice(`${res.name} yedeğe alındı.`);
+                            }}
+                            className="ml-auto flex items-center gap-0.5 border border-[#1A1C19] bg-white px-1.5 py-0.5 text-[9px] font-bold text-[#1A1C19]"
+                          >
+                            <ArrowDownCircle className="h-3 w-3" />
+                            YEDEĞE AL
                           </button>
                         )}
                     </div>

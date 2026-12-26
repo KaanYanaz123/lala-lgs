@@ -271,22 +271,25 @@ export function calcEstimatedLgsScore(scores: SubjectScore[]): number {
   return Math.round(Math.min(500, Math.max(100, raw)) * 10) / 10;
 }
 
-/** Ders için aktif kaynak + MEB kitabı notu önerir */
+/** Ders için aktif ana kaynaklar (birden fazla olabilir) + MEB kitabı notu önerir */
 export function suggestSourceNoteFromResources(
   resources: StudyResource[],
   subject: LgsSubject,
 ): string {
   const list = resources.filter((r) => r.subject === subject);
-  const primary =
-    list.find((r) => r.category === 'ana_kaynak' && r.status === 'aktif') ??
-    list.find((r) => r.category === 'yedek_kaynak' && r.status === 'aktif') ??
-    list.find((r) => r.category === 'yedek_kaynak' && r.status === 'yedekte');
+  const primaries = list.filter((r) => r.category === 'ana_kaynak' && r.status === 'aktif');
+  const fallbackPrimary =
+    primaries.length > 0
+      ? primaries.slice(0, 2)
+      : [
+          list.find((r) => r.category === 'yedek_kaynak' && r.status === 'aktif') ??
+            list.find((r) => r.category === 'yedek_kaynak' && r.status === 'yedekte'),
+        ].filter((x): x is StudyResource => Boolean(x));
   const meb = list.find(
     (r) =>
       (r.category === 'meb_calisma' || r.category === 'meb_ornek') && r.status === 'aktif',
   );
-  const parts: string[] = [];
-  if (primary) parts.push(primary.name.toLocaleLowerCase('tr-TR'));
+  const parts: string[] = fallbackPrimary.map((p) => p.name.toLocaleLowerCase('tr-TR'));
   if (meb) {
     parts.push(
       meb.category === 'meb_ornek' ? 'meb örnek sorular' : 'meb çalışma kitabı',
